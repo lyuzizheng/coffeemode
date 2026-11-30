@@ -22,8 +22,8 @@ reach the app?
   still open — so the header path is live, not hypothetical.
 - `web/lib/security/origin.ts` `getProtoHost()` — reconstructs the OAuth
   `redirectTo` origin when the request carries no `Origin` header. Its caller
-  (`web/lib/auth/actions.ts` `getRedirectTo`) additionally requires the result to
-  pass `isAllowedOrigin()`, and falls back to `getConfiguredOrigin()`.
+  (`web/lib/auth/actions.ts` `signOut`) additionally requires the result to pass
+  `isAllowedOrigin()`, and falls back to `getConfiguredOrigin()`.
 
 Neither reads `x-forwarded-host` (BRAWUKA-282 P1-1). This ADR answers, for
 `x-forwarded-proto`, the same question the audit's blind spot #3 raised for the

@@ -7,13 +7,13 @@
  *
  *   1. Sign-in entry submits: the `/profile` gate renders one button per
  *      enabled provider from `auth.providers` in app.yaml (BRAWUKA-789) —
- *      `google` only today — and the button performs the `signIn` server
- *      action (`web/lib/auth/actions.ts`) which issues a redirect response
- *      (proves the provider + redirect wiring is live; a dead action would
- *      stay on `/profile` with an inline error). A disabled provider
- *      (apple until BRAWUKA-12) never renders, and the listed provider's
- *      computed fill must be `--accent` — primary styling is asserted on
- *      the real DOM since the component suite mocks HeroUI.
+ *      `google` only today — inside a native form POST to the same-origin
+ *      `/auth/sign-in` route (`web/app/auth/sign-in/route.ts`, BRAWUKA-1110),
+ *      which returns the provider redirect carrying the auth service's state
+ *      cookie (a dead route would drop the cookie and the callback would fail).
+ *      A disabled provider (apple until BRAWUKA-12) never renders, and the
+ *      listed provider's computed fill must be `--accent` — primary styling is
+ *      asserted on the real DOM since the component suite mocks HeroUI.
  *   2. `/?auth=error` banner: the callback's failure redirect renders the
  *      `AuthCallbackError` alert (proves a failed sign-in is never silent).
  *   3. Injected session: a real `auth_session` row and `cm_auth.session_token`

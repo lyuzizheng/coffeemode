@@ -99,6 +99,7 @@ afterAll(async () => {
 const previousEnv = {
   AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL,
   NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
+  NEXT_PUBLIC_ALLOWED_HOSTS: process.env.NEXT_PUBLIC_ALLOWED_HOSTS,
 };
 
 beforeEach(() => {
@@ -106,6 +107,7 @@ beforeEach(() => {
   mode = "ok";
   process.env.AUTH_SERVICE_URL = authServiceBase;
   process.env.NEXT_PUBLIC_SITE_URL = SITE_ORIGIN;
+  delete process.env.NEXT_PUBLIC_ALLOWED_HOSTS;
 });
 
 afterEach(() => {
@@ -117,17 +119,22 @@ afterEach(() => {
 
 function signInRequest(
   fields: Record<string, string>,
-  headers: Record<string, string> = {},
+  headers: Record<string, string | null> = {},
 ): Request {
+  const merged = new Headers({
+    origin: SITE_ORIGIN,
+    "sec-fetch-site": "same-origin",
+    "cf-connecting-ip": "203.0.113.7",
+    cookie: "cm_auth.session_token=existing-token",
+  });
+  // `null` removes a default so a case can model a client that sends no header.
+  for (const [key, value] of Object.entries(headers)) {
+    if (value === null) merged.delete(key);
+    else merged.set(key, value);
+  }
   return new Request(`${SITE_ORIGIN}/auth/sign-in`, {
     method: "POST",
-    headers: {
-      origin: SITE_ORIGIN,
-      "sec-fetch-site": "same-origin",
-      "cf-connecting-ip": "203.0.113.7",
-      cookie: "cm_auth.session_token=existing-token",
-      ...headers,
-    },
+    headers: merged,
     body: new URLSearchParams(fields),
   });
 }
@@ -212,5 +219,88 @@ describe("POST /auth/sign-in — browser-facing OAuth start", () => {
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("/?auth=error");
     expect(received).toHaveLength(0);
+  });
+});
+
+/**
+ * The staging tunnel sends plain HTTP to Traefik, which re-sets
+ * `X-Forwarded-Proto: http` (ADR-0009). The browser is still on https, so the
+ * `Origin` header is the only input that carries the right scheme
+ * (BRAWUKA-1113).
+ */
+describe("POST /auth/sign-in — behind the HTTP tunnel", () => {
+  const STAGING_ORIGIN = "https://staging.cafemood.app";
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_SITE_URL = STAGING_ORIGIN;
+    process.env.NEXT_PUBLIC_ALLOWED_HOSTS = "preview.cafemood.app";
+  });
+
+  it("prefers the https Origin over X-Forwarded-Proto: http", async () => {
+    const response = await POST(
+      signInRequest(
+        { provider: "google" },
+        {
+          host: "staging.cafemood.app",
+          origin: STAGING_ORIGIN,
+          "x-forwarded-proto": "http",
+        },
+      ),
+    );
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(GOOGLE_URL);
+    // The whole browser-facing response: redirect plus the state cookie that
+    // the callback needs (BRAWUKA-1110).
+    expect(setCookies(response.headers)).toEqual([STATE_COOKIE, SECOND_COOKIE]);
+
+    expect(received).toHaveLength(1);
+    const [upstream] = received;
+    expect(upstream.headers.origin).toBe(STAGING_ORIGIN);
+    expect(JSON.parse(upstream.body)).toEqual({
+      provider: "google",
+      callbackURL: `${STAGING_ORIGIN}/`,
+      errorCallbackURL: `${STAGING_ORIGIN}/auth/error`,
+    });
+  });
+
+  it("falls back to the header-derived origin when the client sends no Origin", async () => {
+    const response = await POST(
+      signInRequest(
+        { provider: "google" },
+        {
+          host: "preview.cafemood.app",
+          origin: null,
+          referer: null,
+          "x-forwarded-proto": "https",
+        },
+      ),
+    );
+
+    expect(response.status).toBe(303);
+    // The preview host is allowed but is not NEXT_PUBLIC_SITE_URL, so this
+    // origin can only come from getRedirectOrigin's host + proto path.
+    expect(JSON.parse(received[0].body)).toEqual({
+      provider: "google",
+      callbackURL: "https://preview.cafemood.app/",
+      errorCallbackURL: "https://preview.cafemood.app/auth/error",
+    });
+  });
+
+  it("does not let an Origin outside the allowlist choose the callback origin", async () => {
+    // `isSameOrigin` accepts this pair because Origin matches Host; only the
+    // allowlist gate keeps the OAuth callback on a known site.
+    await POST(
+      signInRequest(
+        { provider: "google" },
+        {
+          host: "unlisted.cafemood.app",
+          origin: "https://unlisted.cafemood.app",
+          "x-forwarded-proto": "http",
+        },
+      ),
+    );
+
+    expect(JSON.parse(received[0].body).callbackURL).toBe(`${STAGING_ORIGIN}/`);
   });
 });

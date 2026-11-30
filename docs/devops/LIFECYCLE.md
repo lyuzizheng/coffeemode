@@ -238,10 +238,12 @@ target boundary predates the auth container (a legacy three-field row), it stops
 (default, the Dokploy project `coffeemode-auth-<env>`) or `swarm` (the service
 `coffeemode-auth-<env>_auth-<env>`); it is never inferred from `docker info`.
 
-Only the default `SERVICE_ACCOUNT_ID` is supported by pipeline-driven releases
-until BRAWUKA-1094. A non-default value must be exported into the environment
-that runs the release (or added to the env file passed to the Compose render);
-the Dokploy Compose project environment alone is not read by the release script.
+`SERVICE_ACCOUNT_ID` stays at the default
+`00000000-0000-4000-a000-000000000001` (BRAWUKA-1094). The release script does
+not read the Dokploy Compose project environment, so an override set there would
+not reach the container it recreates. Do not export one into the release shell
+either: migration 0016 seeds the default profile and the identity-backfill guard
+exempts only the configured UUID, so a non-default value blocks every sign-in.
 
 ### Phase 5: Instant Production Rollback
 - **Trigger**: Anomaly, elevated error rates, or failed post-deploy smoke tests.

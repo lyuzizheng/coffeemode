@@ -7,8 +7,9 @@
 > `AUTH_IMAGE` digest, and the environment database. Put all four auth values
 > (`BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`,
 > `GOOGLE_CLIENT_SECRET`) in the `coffeemode-auth-<env>` Compose Environment
-> tab in Dokploy, together with `AUTH_IMAGE`, `DATABASE_URL` and
-> `SERVICE_ACCOUNT_ID`. The project mounts no secret file; a clean clone
+> tab in Dokploy, together with `AUTH_IMAGE` and `DATABASE_URL`. Leave
+> `SERVICE_ACCOUNT_ID` unset: the default is the only supported value
+> (BRAWUKA-1094). The project mounts no secret file; a clean clone
 > deploy needs no host file (BRAWUKA-1102/1108). Do not provision new Supabase
 > keys or users; see `deploy/dokploy/README.md`.
 

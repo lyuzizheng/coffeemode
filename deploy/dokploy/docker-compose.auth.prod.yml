@@ -20,7 +20,7 @@
 #   BETTER_AUTH_SECRET  32+ character signing secret (required)
 #   GOOGLE_CLIENT_ID  Google OAuth client ID for this environment (required)
 #   GOOGLE_CLIENT_SECRET  its secret (required)
-#   SERVICE_ACCOUNT_ID  optional; must equal the web app's value when overridden
+#   SERVICE_ACCOUNT_ID  leave unset; the default is the only supported value (BRAWUKA-1094)
 #
 # The Dokploy Environment tab is the single source of auth configuration
 # (BRAWUKA-1108). The project mounts no secret file, so a clean clone deploy
@@ -49,9 +49,9 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set in the auth compose project environment}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?GOOGLE_CLIENT_ID must be set in the auth compose project environment}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?GOOGLE_CLIENT_SECRET must be set in the auth compose project environment}
-      # Must match the web app's SERVICE_ACCOUNT_ID (BRAWUKA-1090): the
-      # identity-backfill guard treats every profile without an auth row as
-      # orphaned except this one. The default reproduces migration 0016.
+      # Leave unset (BRAWUKA-1094): migration 0016 seeds this profile and the
+      # identity-backfill guard exempts only the configured UUID, so a
+      # non-default value makes the seeded row the orphan and blocks sign-in.
       SERVICE_ACCOUNT_ID: ${SERVICE_ACCOUNT_ID:-00000000-0000-4000-a000-000000000001}
     networks:
       dokploy-network:

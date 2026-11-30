@@ -235,7 +235,8 @@ auth_wait_healthy() {
 # Compose: the auth-only Dokploy project, addressed explicitly with `-p` so a
 # run from the compose file's directory cannot create a second `dokploy`
 # project. `AUTH_IMAGE` is injected inline; the project environment supplies
-# `DATABASE_URL` and (until BRAWUKA-1094) the default `SERVICE_ACCOUNT_ID`.
+# `DATABASE_URL` and the default `SERVICE_ACCOUNT_ID` (BRAWUKA-1094: only the
+# default is supported).
 auth_apply_image() {
   local target="$1"
   if [[ "$AUTH_SURFACE" == "swarm" ]]; then

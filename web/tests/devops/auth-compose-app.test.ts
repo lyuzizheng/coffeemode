@@ -302,7 +302,7 @@ describe("auth-only Dokploy compose project", () => {
       expect(resources).toEqual(environment.resources);
     });
 
-    it.each(ENVIRONMENTS)("honours the SERVICE_ACCOUNT_ID override in $env", (environment) => {
+    it.each(ENVIRONMENTS)("passes a SERVICE_ACCOUNT_ID from the project environment in $env", (environment) => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
       try {
         writeFixture(tmp, environment, { serviceAccountId: NON_DEFAULT_SERVICE_ACCOUNT_ID });

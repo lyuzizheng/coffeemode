@@ -68,11 +68,16 @@ Accepted (2026-09-04 — BRAWUKA-50 architecture and deployment specification; r
    - Step 1: Pre-migration database backup (`deploy/dokploy/backup-postgres.sh`)
    - Step 2: Database schema migration execution (`npm run db:migrate`)
    - Step 3: Deployment trigger (Dokploy webhook or compose pull/up)
-   - Auth image: published from the same release tag by
-     `.github/workflows/auth-image.yml`; set `AUTH_IMAGE` to the reviewed digest
-     and recreate `auth-<env>` after the web migration step, never before it
-   - Auth rollback: restore the previous `AUTH_IMAGE` digest with the web image;
-     `rollback-prod.sh` only swaps the web image
+   - Auth image: published by `.github/workflows/auth-image.yml`; set
+     `AUTH_IMAGE` in the auth Compose project environment and apply it after the
+     web migration step, never before it. The first-cutover operator must also
+     pass the same digest to the release pipeline (`--auth-image` or exported
+     `AUTH_IMAGE`): the pipeline cannot read the auth project environment.
+     `upgrade-*.sh` recreates the auth container when the digest differs and
+     fails the release when `/health` is not healthy
+   - Auth rollback: `rollback-prod.sh` restores the auth digest recorded for the
+     target release boundary together with the web image, and stops `auth-<env>`
+     when that boundary predates the auth container
    - Step 4: Post-deployment automated smoke test (`deploy/dokploy/smoke-test.sh`)
 
    Since BRAWUKA-690 the web image entrypoint (`web/docker-entrypoint.sh`) additionally

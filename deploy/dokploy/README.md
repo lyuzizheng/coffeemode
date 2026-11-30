@@ -89,7 +89,8 @@ Manual render of the deployed artifact:
 ```bash
 cd deploy/dokploy
 AUTH_IMAGE=<reviewed digest> DATABASE_URL=<database url> \
-  docker compose -f docker-compose.auth.staging.yml \
+  docker compose -p coffeemode-auth-staging \
+    -f docker-compose.auth.staging.yml \
     --env-file .env.auth.staging config
 ```
 
@@ -144,20 +145,53 @@ No `v*` tag convention exists yet, so the operative path is a manual dispatch:
 2. Copy the `ghcr.io/<owner>/coffeemode-auth@sha256:<digest>` line from the
    run summary.
 3. Set `AUTH_IMAGE` to that digest in the auth Compose project environment
-   (`coffeemode-auth-staging`; later `coffeemode-auth-prod`). The copy in
-   `.env.staging` / `.env.prod` serves the local/manual whole-stack path only.
-4. Recreate `coffeemode-auth-<env>` after the web migration step.
+   (`coffeemode-auth-staging`; later `coffeemode-auth-prod`). The release
+   pipeline cannot read the Dokploy project environment, so pass the same
+   digest with `--auth-image` (or export `AUTH_IMAGE`) in the shell that runs
+   it. The whole-stack `.env.staging` / `.env.prod` copy is not read for the
+   auth boundary.
+4. Deploy the auth-only Compose project once (`-p coffeemode-auth-<env>`).
+   The release pipeline never creates it: a pinned digest with no project
+   fails the release.
+5. Run the release pipeline. `upgrade-staging.sh` / `upgrade-prod.sh` applies
+   the digest to the existing project, recreates the container when it differs,
+   waits for `/health`, and records the digest in the production release
+   boundary.
 
 Never deploy `latest` or a mutable tag.
 - `/health` is the container healthcheck. Its query reads `auth_user`, so a
   database that has not run migration 0035 leaves the container unhealthy and
   unable to receive sign-in traffic. A Traefik load-balancer probe applies only
   if the direct `PathPrefix('/api/auth')` router is enabled later.
-- The auth image rolls independently: `upgrade-*.sh` and `rollback-prod.sh`
-  change the web image only. When a release changes auth, set `AUTH_IMAGE` to
-  the matching digest and recreate `coffeemode-auth-<env>` as part of the same
-  release, and restore the previous digest on rollback (BRAWUKA-1091 records
-  the digest in the release boundary).
+- The auth image is part of the release boundary (BRAWUKA-1091).
+  `upgrade-*.sh` reads `--auth-image`, then `AUTH_IMAGE` from the release
+  environment (not the whole-stack `.env.<env>`), recreates the auth container
+  when the digest differs, and waits for `/health`. A mutable tag fails the run; the 64-zero placeholder is
+  treated as "not configured" so pre-cutover releases still run.
+- `AUTH_SURFACE` selects the deployment surface. The default is `compose`: the
+  script applies the auth Compose project with an explicit `-p
+  coffeemode-auth-<env>`, then resolves the container by the
+  `com.docker.compose.project` / `com.docker.compose.service` labels. With the
+  BRAWUKA-1093 project names, Compose v2 names the containers
+  `coffeemode-auth-staging-auth-staging-1` and
+  `coffeemode-auth-prod-auth-prod-1`. Set `AUTH_SURFACE=swarm` only when auth is
+  actually deployed as a Swarm service; that path uses
+  `coffeemode-auth-<env>_auth-<env>` and `docker service update`. The surface is
+  never inferred from `docker info`.
+- `rollback-prod.sh` restores the digest recorded for the target boundary, or
+  stops the auth container when that boundary predates it.
+  `backups/prod/releases.log` rows are
+  `<timestamp>|<web tag>|<auth digest>|<snapshot>`; the older three-field rows
+  still resolve as auth-less boundaries.
+- Only the default `SERVICE_ACCOUNT_ID` is supported by pipeline-driven
+  releases until BRAWUKA-1094. A non-default value must be exported into the
+  environment that runs the release (or added to the env file passed to the
+  render); the Dokploy Compose project environment alone is not read by the
+  release script.
+- Staging rollback is manual. There is no `rollback-staging.sh`: re-run
+  `upgrade-staging.sh` with the previous web tag and `AUTH_IMAGE`, then restore
+  the staging snapshot with
+  `scripts/devops/restore.sh --env staging --file <archive> --recreate --yes`.
 
 ## Edge Cache Rules: Contract vs Deployable Ruleset (BRAWUKA-834)
 

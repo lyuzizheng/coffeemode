@@ -160,8 +160,14 @@ Every pull request triggers GitHub Actions CI (`.github/workflows/ci.yml`) enfor
   2. Creates staging pre-migration database backup.
   3. Executes database migrations over `DIRECT_URL` (staging service, internal `:5432`).
   4. Triggers Dokploy staging deploy webhook (or Docker compose rolling rebuild) and waits for release convergence on `/api/health`.
-  5. Runs post-deployment automated smoke tests (`scripts/devops/smoke-test.sh staging`).
-  6. Runs full user-journey verification against a real PostGIS Postgres
+  5. Applies the standalone auth boundary (BRAWUKA-1091): `AUTH_IMAGE` or
+     `--auth-image` carries a `<repo>@sha256:<digest>` reference; a differing
+     digest recreates `auth-staging`, and the run waits for its `/health`
+     healthcheck. The 64-zero placeholder means "not configured" and skips the
+     step; any other value, including a mutable tag, fails the release. An
+     unhealthy auth container also fails it.
+  6. Runs post-deployment automated smoke tests (`scripts/devops/smoke-test.sh staging`).
+  7. Runs full user-journey verification against a real PostGIS Postgres
      (setup → journey suites → cleanup), per Spec 0003 §Commands:
      ```bash
      STAGING_DATABASE_URL=postgres://<host-with-CREATEDB>/coffeemode \
@@ -188,6 +194,18 @@ aborts immediately with that status instead of polling to a timeout that blames
 the build. `upgrade-prod.sh` needs no token (production is not Access-gated) but
 identifies its probes with the same UA.
 
+**Staging rollback is manual (BRAWUKA-1091).** There is no
+`rollback-staging.sh`. To revert a staging release, run the pipeline against the
+previous web tag with the previous auth digest, then restore the staging
+snapshot by hand:
+```bash
+AUTH_IMAGE=<previous-auth-digest> ./scripts/devops/upgrade-staging.sh --image-tag <previous-web-tag>
+./scripts/devops/restore.sh --env staging --file <pre-release-archive> --recreate --yes
+```
+Staging has no release-history file to resolve this pairing, so the operator
+names both images and the snapshot explicitly. Production resolves them from
+`backups/prod/releases.log`.
+
 ### Phase 4: Production Promotion & Zero-Downtime Deployment
 - **Trigger**: Git signed release tag (`v*`) created on `main` following verified staging validation and Reviewer & Architect approval.
 - **Executor**: `scripts/devops/upgrade-prod.sh`.
@@ -197,7 +215,8 @@ identifies its probes with the same UA.
   3. **Zero-Downtime Migration Safety Check**: Enforces non-locking DDL (`CREATE INDEX CONCURRENTLY`, nullable fields).
   4. **Migration Execution**: Applies pending migrations over `DIRECT_URL` (production service, internal `:5432`).
   5. **Zero-Downtime Rolling Swap & Convergence**: Triggers Dokploy rolling update. Waits for deployment convergence before running smoke tests. Traefik directs traffic to the new container once `/api/health` reports healthy.
-  6. **Post-Deployment Verification**: Runs automated smoke tests (`scripts/devops/smoke-test.sh prod`).
+  6. **Standalone Auth Boundary (Step 5b)**: Applies `--auth-image` / `AUTH_IMAGE` through the auth Compose project (`AUTH_SURFACE=compose` by default, explicit `-p coffeemode-auth-<env>`), recreates the container when the digest differs, and waits for `/health`. A legacy three-field boundary applies no auth image.
+  7. **Post-Deployment Verification**: Runs automated smoke tests (`scripts/devops/smoke-test.sh prod`).
 
 **Standalone auth image and cutover order (BRAWUKA-1082)**: publish the auth
 image by manual dispatch of the **Auth Image** workflow (no `v*` tag convention
@@ -207,19 +226,34 @@ the web migration step. On the cutover release the mandatory order is: web +
 migration 0035 → backfill dry-run → `--apply` → verify 0 conflicts → start
 `auth-<env>`. The auth service refuses sign-in and session creation with
 `identity_backfill_pending` while any non-service-account profile lacks an
-`auth_user` row. Rollback restores the previous `AUTH_IMAGE` digest together
-with the previous web image.
+`auth_user` row.
+
+The auth digest is part of the release boundary (BRAWUKA-1091): `upgrade-prod.sh`
+reads `AUTH_IMAGE` (or `--auth-image`), recreates `auth-prod` when the running
+digest differs, waits for its `/health` healthcheck, and records
+`<timestamp>|<web tag>|<auth digest>|<snapshot>` in `backups/prod/releases.log`.
+Rollback restores that digest together with the previous web image; when the
+target boundary predates the auth container (a legacy three-field row), it stops
+`auth-prod` instead. `AUTH_SURFACE` selects the surface explicitly: `compose`
+(default, the Dokploy project `coffeemode-auth-<env>`) or `swarm` (the service
+`coffeemode-auth-<env>_auth-<env>`); it is never inferred from `docker info`.
+
+Only the default `SERVICE_ACCOUNT_ID` is supported by pipeline-driven releases
+until BRAWUKA-1094. A non-default value must be exported into the environment
+that runs the release (or added to the env file passed to the Compose render);
+the Dokploy Compose project environment alone is not read by the release script.
 
 ### Phase 5: Instant Production Rollback
 - **Trigger**: Anomaly, elevated error rates, or failed post-deploy smoke tests.
 - **Executor**: `scripts/devops/rollback-prod.sh`.
 - **Workflow**:
-  1. Parses the release history log (`releases.log`, one `timestamp|image tag|pre-migration snapshot` row per landed release) and pairs the **image recorded immediately before the release being undone** with **that release's own boundary snapshot**: undoing release C runs image B against the `pre-C` archive. `--plan-only` prints the resolved pairing and exits.
+  1. Parses the release history log (`releases.log`, one `timestamp|image tag|auth digest|pre-migration snapshot` row per landed release; older `timestamp|image tag|snapshot` rows remain valid and resolve as boundaries without auth) and pairs the **web and auth images recorded immediately before the release being undone** with **that release's own boundary snapshot**: undoing release C runs image B and auth digest B against the `pre-C` archive. `--plan-only` prints the resolved pairing and exits.
   2. Fails closed instead of guessing: a first deployment, a release recorded without a snapshot, an image with no later boundary, or an archive that is missing from disk all abort with an actionable error — the script never falls back to an older archive. A deployment that failed before its release-history append has no recorded image, so `--image-tag` names the image the rollback **runs** — the target previous image, not the failed release (the `upgrade-prod.sh` failure trap prints the exact command).
   3. Reverts the web application container to the resolved image: `docker service update --image <repo>:<TAG>` in Swarm mode, or a parameterized `IMAGE_TAG` compose update otherwise — never `docker service rollback`, whose "previous service spec" need not be the resolved image (a tag can be redeployed, and a release that failed before its container update never became anyone's previous spec).
   4. Verifies the container reports the resolved image before the database is touched: the report must name the whole reference Step 1 selected, `<repo>:<TAG>`, optionally pinned to the digest that tag resolved to (`<repo>:<TAG>@sha256:<digest>`). A missing report, a different tag, or another repository carrying the same tag aborts with the restore skipped, so a snapshot is never restored under an image the plan did not select.
   5. Restores the production database from the resolved boundary snapshot using `scripts/devops/restore.sh --env prod --file <SNAPSHOT> --recreate --yes`. `--recreate` builds a replacement database, restores and verifies it against the archive's relation baseline, then promotes it (both database renames commit in one transaction, so an interrupted promotion leaves the original database serving) and retires the old one; the live database is never dropped before its replacement passes. In-place `pg_restore --clean` cannot revert the schema (PostGIS extension dependencies, surviving migration ledger).
-  6. Runs smoke tests to confirm healthy production recovery.
+  6. Restores the auth boundary before verification: applies the digest recorded for the target boundary and waits for `/health`, or stops `auth-prod` when that boundary predates the auth container. A digest that never becomes healthy fails the rollback instead of reporting a verified stack.
+  7. Runs smoke tests to confirm healthy production recovery.
 
 ### Phase 6: Automated Backups & Disaster Recovery
 - **Daily Scheduled Cron**:

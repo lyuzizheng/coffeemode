@@ -25,6 +25,10 @@
 #   --deploy-url <url>        Dokploy production deploy webhook URL
 #   --deploy-token <tok>      Dokploy production deploy webhook token
 #   --image-tag <tag>         Specific release image tag or commit sha
+#   --auth-image <ref>        Reviewed auth image `<repo>@sha256:<digest>` that
+#                             runs at this release boundary (default: AUTH_IMAGE
+#                             in the operator environment, then the last
+#                             recorded boundary)
 #   --db-url <conn>           Explicit PROD session connection override (opt-in;
 #                             bypasses per-env scoping — use with care)
 #   --dry-run                 Log planned actions without modifying system state
@@ -46,6 +50,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # DATABASE_URL/DIRECT_URL are NEVER read (BRAWUKA-241 P0).
 # shellcheck source=lib/db-url.sh
 source "${SCRIPT_DIR}/lib/db-url.sh"
+# shellcheck source=lib/release-boundary.sh
+source "${SCRIPT_DIR}/lib/release-boundary.sh"
 
 # Declared before the failure trap: Step 5 appends here, rollback-prod.sh reads
 # the same file to pair a boundary snapshot with the image that must run on it.
@@ -61,9 +67,11 @@ SKIP_SMOKE=false
 DEPLOY_URL="${DOKPLOY_PROD_DEPLOY_URL:-${DOKPLOY_DEPLOY_URL:-}}"
 DEPLOY_TOKEN="${DOKPLOY_PROD_DEPLOY_TOKEN:-${DOKPLOY_DEPLOY_TOKEN:-}}"
 IMAGE_TAG="latest"
+AUTH_IMAGE_OVERRIDE=""
 DB_URL_OVERRIDE=""
 DRY_RUN=false
 SNAPSHOT_PATH=""
+ENV_FILE="${REPO_ROOT}/deploy/dokploy/.env.prod"
 TIMESTAMP="$(date -u +"%Y%m%d_%H%M%SZ")"
 show_help() {
   sed -n '2,/^# ==/p' "$0" | sed 's/^# \?//'
@@ -99,6 +107,10 @@ while [[ $# -gt 0 ]]; do
       IMAGE_TAG="${2:?Error: --image-tag requires a tag argument}"
       shift 2
       ;;
+    --auth-image)
+      AUTH_IMAGE_OVERRIDE="${2:?Error: --auth-image requires a digest reference}"
+      shift 2
+      ;;
     --db-url)
       DB_URL_OVERRIDE="${2:?Error: --db-url requires a connection string}"
       shift 2
@@ -130,6 +142,34 @@ ok()    { echo -e "${BOLD}${GREEN}[OK]${NC}    $*"; }
 warn()  { echo -e "${BOLD}${YELLOW}[WARN]${NC}  $*"; }
 error() { echo -e "${BOLD}${RED}[ERROR]${NC} $*" >&2; }
 stage() { echo -e "\n${BOLD}${CYAN}=== $* ===${NC}"; }
+
+# ------------------------------------------------------------------------------
+# Auth boundary resolution (BRAWUKA-1091)
+# ------------------------------------------------------------------------------
+# Resolve and validate before the snapshot, the migrations, or the deploy
+# webhook: a mutable or malformed auth reference must fail a release that has
+# not moved any image yet. The failure trap is installed below on purpose.
+AUTH_COMPOSE_ENV_FILE="${AUTH_COMPOSE_ENV_FILE:-$ENV_FILE}"
+if ! auth_release_config "prod" "$REPO_ROOT" "${AUTH_SURFACE:-compose}"; then
+  error "AUTH_SURFACE must be 'compose' (default) or 'swarm'."
+  exit 1
+fi
+AUTH_BOUNDARY_DIGEST=""
+
+if ! auth_resolve_requested "prod" "$AUTH_IMAGE_OVERRIDE"; then
+  exit 1
+fi
+# No AUTH_IMAGE in the environment: carry the boundary that is already running
+# so every post-cutover row pins a digest instead of silently dropping it.
+if [[ -z "$AUTH_REQUESTED" && -f "$RELEASE_LOG" ]]; then
+  release_history_load "$RELEASE_LOG"
+  if [[ "$RELEASE_COUNT" -gt 0 ]]; then
+    AUTH_REQUESTED="$(release_history_auth_at "$((RELEASE_COUNT - 1))")"
+    if [[ -n "$AUTH_REQUESTED" ]]; then
+      log "No AUTH_IMAGE configured; carrying the last recorded auth boundary ${AUTH_REQUESTED}."
+    fi
+  fi
+fi
 
 # Failure Trap: prints immediate rollback command if deployment fails mid-flight
 on_failure() {
@@ -318,7 +358,6 @@ if [ "$DRY_RUN" = false ]; then
 fi
 
 COMPOSE_FILE="${REPO_ROOT}/deploy/dokploy/docker-compose.prod.yml"
-ENV_FILE="${REPO_ROOT}/deploy/dokploy/.env.prod"
 COMPOSE_ENV_ARGS=()
 if [[ -f "$ENV_FILE" ]]; then
   COMPOSE_ENV_ARGS=(--env-file "$ENV_FILE")
@@ -349,13 +388,44 @@ else
   fi
 fi
 
-# Record release metadata for instant rollback auto-discovery
+# ------------------------------------------------------------------------------
+# STEP 5b: Standalone Auth Boundary (BRAWUKA-1091)
+# ------------------------------------------------------------------------------
+# The web swap above moves one image. The standalone auth container is a second
+# image with its own digest, and a rollback must restore the pair that ran
+# against the boundary snapshot. Apply the auth boundary here, before the
+# release row is written and before verification.
+stage "Step 5b/6: Standalone Auth Boundary"
+log "Auth boundary:     ${AUTH_REQUESTED:-none}"
+
+if [ "$DRY_RUN" = true ]; then
+  if [[ -n "$AUTH_REQUESTED" ]]; then
+    AUTH_BOUNDARY_DIGEST="$AUTH_REQUESTED"
+    ok "[DRY-RUN] Auth ${AUTH_REQUESTED} would be applied to ${AUTH_CONTAINER_NAME} and verified on /health."
+  else
+    ok "[DRY-RUN] Auth step skipped (no boundary configured)."
+  fi
+else
+  if [[ -z "$AUTH_REQUESTED" ]]; then
+    log "No auth boundary is configured; auth step skipped (pre-cutover)."
+  else
+    if ! auth_apply_boundary ensure "$AUTH_REQUESTED" \
+      "The release boundary is not recorded; fix auth before re-running the release."; then
+      exit 1
+    fi
+    AUTH_BOUNDARY_DIGEST="$AUTH_REQUESTED"
+  fi
+fi
+
+# Record release metadata for instant rollback auto-discovery. The auth image
+# is the third field; rows written before BRAWUKA-1091 carry three fields and
+# remain readable (lib/release-boundary.sh).
 mkdir -p "$RELEASE_HISTORY_DIR"
 if [ "$DRY_RUN" = false ]; then
-  echo "${TIMESTAMP}|${RELEASE_TAG}|${SNAPSHOT_PATH:-}" >> "$RELEASE_LOG"
-  ok "Recorded release in ${RELEASE_LOG}."
+  echo "${TIMESTAMP}|${RELEASE_TAG}|${AUTH_BOUNDARY_DIGEST}|${SNAPSHOT_PATH:-}" >> "$RELEASE_LOG"
+  ok "Recorded release in ${RELEASE_LOG} (auth: ${AUTH_BOUNDARY_DIGEST:-none})."
 else
-  ok "[DRY-RUN] Recorded release ${RELEASE_TAG} in releases.log simulated."
+  ok "[DRY-RUN] Recorded release ${RELEASE_TAG} (auth: ${AUTH_BOUNDARY_DIGEST:-none}) in releases.log simulated."
 fi
 
 # ------------------------------------------------------------------------------
@@ -454,6 +524,7 @@ echo -e "${BOLD}${GREEN}Production Zero-Downtime Upgrade Completed Successfully!
 echo "=============================================================================="
 echo "Environment: production"
 echo "Release Tag: ${IMAGE_TAG}"
+echo "Auth Image:  ${AUTH_BOUNDARY_DIGEST:-None}"
 echo "Snapshot:    ${SNAPSHOT_PATH:-None}"
 echo "Status:      Healthy & Live"
 echo "URL:         https://${PROD_DOMAIN:-cafemood.app}"

@@ -110,6 +110,10 @@ services:
       PORT: 3001
       HOST: 0.0.0.0
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in shell environment, via docker compose --env-file .env.staging, or Dokploy environment}
+      # Must match the web app's SERVICE_ACCOUNT_ID (BRAWUKA-1090): the
+      # identity-backfill guard treats every profile without an auth row as
+      # orphaned except this one. The default reproduces migration 0016.
+      SERVICE_ACCOUNT_ID: ${SERVICE_ACCOUNT_ID:-00000000-0000-4000-a000-000000000001}
     networks:
       - coffeemode-staging-network
       - traefik-net

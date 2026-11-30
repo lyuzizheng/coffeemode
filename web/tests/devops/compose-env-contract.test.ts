@@ -24,6 +24,8 @@ const BOOTSTRAP_KEYS = ["POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "AP
 const FORBIDDEN_IN_APP_ENV = [...BOOTSTRAP_KEYS, "RESTORE_URL", "STAGING_RESTORE_URL", "PROD_RESTORE_URL"];
 const AUTH_SECRET_KEYS = ["BETTER_AUTH_SECRET", "GOOGLE_CLIENT_SECRET"];
 const AUTH_SECRET_VALUES = ["auth-signing-secret-value", "google-client-secret-value"];
+const DEFAULT_SERVICE_ACCOUNT_ID = "00000000-0000-4000-a000-000000000001";
+const NON_DEFAULT_SERVICE_ACCOUNT_ID = "8b6f0c3d-2a4e-4f5b-9c7d-1e2f3a4b5c6d";
 
 /** Keys defined in an env file (ignores comments and blank lines). */
 function envKeys(file: string): string[] {
@@ -71,16 +73,11 @@ const hasDocker = (() => {
   }
 })();
 
-/** Interpolation values for every `${VAR:?}` the compose file declares. */
-function interpolationEnv(): string {
-  const composeText = fs.readFileSync(COMPOSE, "utf8");
+/** Interpolation values for every `${VAR:?}` the given compose file declares. */
+function interpolationEnv(composeFile: string = COMPOSE, extra: string[] = []): string {
+  const composeText = fs.readFileSync(composeFile, "utf8");
   const names = [...composeText.matchAll(/\$\{([A-Z0-9_]+):\?/g)].map((match) => match[1]);
-  return [
-    ...[...new Set(names)].map((name) => `${name}=stub`),
-    // Recovery enabled in the operator shell: the value must not surface in
-    // the rendered web service, and neither must any bootstrap value.
-    "PROD_RESTORE_URL=postgres://operator:restore-role-secret-value@db.invalid:5432/coffeemode",
-  ].join("\n") + "\n";
+  return [...[...new Set(names)].map((name) => `${name}=stub`), ...extra].join("\n") + "\n";
 }
 
 /** Synthetic compose fixture; never real secrets. */
@@ -100,7 +97,28 @@ function writeProdFixture(tmp: string, { authEnv = true } = {}): void {
       "BETTER_AUTH_URL=https://cafemood.app\nBETTER_AUTH_SECRET=auth-signing-secret-value\nGOOGLE_CLIENT_ID=synthetic-google-client-id\nGOOGLE_CLIENT_SECRET=google-client-secret-value\n",
     );
   }
-  fs.writeFileSync(path.join(tmp, ".env"), interpolationEnv());
+  fs.writeFileSync(
+    path.join(tmp, ".env"),
+    interpolationEnv(COMPOSE, [
+      // Recovery enabled in the operator shell: the value must not surface in
+      // the rendered web service, and neither must any bootstrap value.
+      "PROD_RESTORE_URL=postgres://operator:restore-role-secret-value@db.invalid:5432/coffeemode",
+    ]),
+  );
+}
+
+/** Synthetic staging compose fixture; never real secrets. */
+function writeStagingFixture(tmp: string): void {
+  fs.copyFileSync(STAGING_COMPOSE, path.join(tmp, "docker-compose.staging.yml"));
+  fs.writeFileSync(
+    path.join(tmp, ".env.staging"),
+    "DATABASE_URL=postgres://app:stub@db.invalid:5432/coffeemode?sslmode=disable\nDIRECT_URL=postgres://app:stub@db.invalid:5432/coffeemode?sslmode=disable\n",
+  );
+  fs.writeFileSync(
+    path.join(tmp, ".env.auth.staging"),
+    "BETTER_AUTH_URL=https://staging.invalid\nBETTER_AUTH_SECRET=auth-signing-secret-value\nGOOGLE_CLIENT_ID=synthetic-google-client-id\nGOOGLE_CLIENT_SECRET=google-client-secret-value\n",
+  );
+  fs.writeFileSync(path.join(tmp, ".env"), interpolationEnv(STAGING_COMPOSE));
 }
 
 describe("prod compose environment contract", () => {
@@ -237,6 +255,58 @@ describe("prod compose environment contract", () => {
         expect(text, `${file} is missing ${service}.${suffix}`).toContain(
           `traefik.http.services.${service}.${suffix}`,
         );
+      }
+    }
+  });
+
+  it.skipIf(!hasDocker)("passes SERVICE_ACCOUNT_ID from the project env to both auth services", () => {
+    // BRAWUKA-1090: the identity-backfill guard compares every profile against
+    // the auth rows and only exempts this one UUID. The auth container must
+    // therefore read the same SERVICE_ACCOUNT_ID the web container gets; a
+    // silent fallback to the default would block every sign-in once the
+    // project overrides it.
+    const stacks = [
+      {
+        label: "prod",
+        file: "docker-compose.prod.yml",
+        services: ["auth-prod"],
+        writeFixture: writeProdFixture,
+      },
+      {
+        label: "staging",
+        file: "docker-compose.staging.yml",
+        services: ["auth-staging"],
+        writeFixture: writeStagingFixture,
+      },
+    ] as const;
+
+    for (const { label, file, services, writeFixture } of stacks) {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-compose-contract-"));
+      try {
+        writeFixture(tmp);
+        const baseEnv = fs.readFileSync(path.join(tmp, ".env"), "utf8");
+        for (const [override, expected] of [
+          ["", DEFAULT_SERVICE_ACCOUNT_ID],
+          [`SERVICE_ACCOUNT_ID=${NON_DEFAULT_SERVICE_ACCOUNT_ID}\n`, NON_DEFAULT_SERVICE_ACCOUNT_ID],
+        ] as const) {
+          fs.writeFileSync(path.join(tmp, ".env"), baseEnv + override);
+          const rendered = execFileSync(
+            "docker",
+            ["compose", "-f", path.join(tmp, file), "--env-file", path.join(tmp, ".env"), "config", "--format", "json"],
+            { encoding: "utf8" },
+          );
+          const config = JSON.parse(rendered) as {
+            services: Record<string, { environment?: Record<string, string> }>;
+          };
+          for (const service of services) {
+            expect(
+              config.services[service]?.environment?.SERVICE_ACCOUNT_ID,
+              `${service} must receive SERVICE_ACCOUNT_ID in ${label}`,
+            ).toBe(expected);
+          }
+        }
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
       }
     }
   });

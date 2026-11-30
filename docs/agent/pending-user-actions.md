@@ -4,8 +4,13 @@
 > below are historical, except §1b, which is the current closed-beta runbook.
 > The current owner actions are: a Google OAuth client per environment with
 > `{site}/auth/callback`, a 32+ character `BETTER_AUTH_SECRET`, the reviewed
-> `AUTH_IMAGE` digest, and the environment database. Do not provision new
-> Supabase keys or users; see `deploy/dokploy/.env.auth.<env>.example`.
+> `AUTH_IMAGE` digest, and the environment database. Put the Google pair
+> (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) in the `coffeemode-auth-<env>`
+> Compose Environment tab in Dokploy, together with `AUTH_IMAGE`,
+> `DATABASE_URL` and `SERVICE_ACCOUNT_ID`; the mounted `.env.auth.<env>` file
+> holds `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` only (BRAWUKA-1102). Do not
+> provision new Supabase keys or users; see
+> `deploy/dokploy/.env.auth.<env>.example`.
 
 
 Things only the repo owner can provide or approve — account creation, credential

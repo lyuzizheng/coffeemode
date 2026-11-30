@@ -97,11 +97,13 @@ container. OAuth callbacks keep the existing `/auth/callback` registration.
 - **Agent-QA sessions**: `scripts/agent-qa/session.mjs` inserts a session row
   from `STAGING_DATABASE_URL`; the connection string never reaches the browser
   or a prompt.
-- **Secrets**: `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`, and
-  `GOOGLE_CLIENT_SECRET` live only in the auth container's
-  `.env.auth.staging` / `.env.auth.prod`. The web container receives
-  `AUTH_SERVICE_URL` and `BETTER_AUTH_URL`, never the signing or provider
-  secret. No `NEXT_PUBLIC_*` variable carries a secret.
+- **Secrets**: `BETTER_AUTH_SECRET` lives in the auth container's mounted
+  `.env.auth.staging` / `.env.auth.prod`. `GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET` are the auth Compose project's environment (the
+  Dokploy Environment tab of `coffeemode-auth-<env>`), not the mounted file
+  (BRAWUKA-1102). The web container receives `AUTH_SERVICE_URL` and
+  `BETTER_AUTH_URL`, never the signing or provider secret. No `NEXT_PUBLIC_*`
+  variable carries a secret.
 - **Image provenance**: `auth-image.yml` builds one image from
   `auth-service/Dockerfile` (Docker Official Node base + the official
   `better-auth` npm package) and publishes its digest. Both environments
@@ -173,8 +175,8 @@ container. OAuth callbacks keep the existing `/auth/callback` registration.
 
 | Secret | Lives in | Never in |
 | --- | --- | --- |
-| `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_SECRET` | auth container env only (`deploy/dokploy/.env.auth.<env>`) | web container, client bundle, `NEXT_PUBLIC_*`, prompts, committed files |
-| `GOOGLE_CLIENT_ID` | auth container env; the ID is not secret | — |
+| `BETTER_AUTH_SECRET` | auth container env only (`deploy/dokploy/.env.auth.<env>`, mounted) | web container, client bundle, `NEXT_PUBLIC_*`, prompts, committed files |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `coffeemode-auth-<env>` Compose project environment (Dokploy Environment tab); not the mounted file (BRAWUKA-1102) | `.env.auth.<env>`, web container, client bundle, `NEXT_PUBLIC_*`, prompts, committed files |
 | prod `DATABASE_URL`/`DIRECT_URL` | Dokploy prod env, GH Environment `production` | local `.env`, client bundle, `NEXT_PUBLIC_*` |
 | staging `DATABASE_URL` / `STAGING_DATABASE_URL` | Dokploy staging env, GH Environment `staging` | client bundle, `NEXT_PUBLIC_*`, prompts, committed files |
 | `AUTH_IMAGE` digest, `AUTH_SERVICE_URL` | Dokploy env / compose | — (non-secret routing values) |

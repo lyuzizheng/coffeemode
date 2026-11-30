@@ -172,16 +172,22 @@ describe("prod compose environment contract", () => {
     expect(references.length).toBe(1);
   });
 
-  it("keeps auth secrets in the auth-only env file, not the app env file", () => {
+  it("keeps auth secrets out of the app env file and pins the mounted split", () => {
     const appKeys = envKeys(APP_ENV);
     for (const key of AUTH_SECRET_KEYS) {
       expect(appKeys, `${key} must not be in .env.prod: that file is passed to web-prod`).not.toContain(key);
     }
     expect(appKeys).toContain("AUTH_SERVICE_URL");
     const authKeys = envKeys(AUTH_ENV);
-    for (const key of ["BETTER_AUTH_URL", ...AUTH_SECRET_KEYS, "GOOGLE_CLIENT_ID"]) {
+    for (const key of ["BETTER_AUTH_URL", "BETTER_AUTH_SECRET"]) {
       expect(authKeys, `${key} must be declared in .env.auth.prod`).toContain(key);
     }
+    // BRAWUKA-1102: the deployed auth Compose project reads the Google pair
+    // from its project environment (the Dokploy Environment tab), so the
+    // mounted example no longer declares it. The whole-stack fixture above
+    // still passes the pair through the mounted file for a manual run.
+    expect(authKeys).not.toContain("GOOGLE_CLIENT_ID");
+    expect(authKeys).not.toContain("GOOGLE_CLIENT_SECRET");
   });
 
   it.skipIf(!hasDocker)("fails closed when the auth env file is missing", () => {

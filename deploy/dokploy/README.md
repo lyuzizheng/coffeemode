@@ -6,8 +6,9 @@ This directory contains Dokploy VPS deployment configurations, operational scrip
 
 - `docker-compose.prod.yml`: Production Compose stack for VPS deployment.
 - `docker-compose.staging.yml`: Staging Compose stack for VPS deployment.
+- `docker-compose.auth.prod.yml` / `docker-compose.auth.staging.yml`: Single-service Auth Compose projects — the deployed auth vehicle (BRAWUKA-1093). See “Standalone Auth Container”.
 - `.env.prod.example` / `.env.staging.example`: Application environment templates (mounted into the web container — no bootstrap or recovery credentials).
-- `.env.auth.prod.example` / `.env.auth.staging.example`: Auth-container-only templates (`BETTER_AUTH_SECRET`, Google client, public URL). Mounted as `.env.auth.prod` / `.env.auth.staging`; never into the web container.
+- `.env.auth.prod.example` / `.env.auth.staging.example`: Auth-container-only templates (`BETTER_AUTH_SECRET`, Google client, public URL). Mounted as `.env.auth.prod` / `.env.auth.staging` by the auth-only Compose project; never into the web container.
 - `.env.prod.db.example`: Postgres initialization inputs for `db-prod` only (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`).
 - `nightly-recompute.sh`: Canonical script for nightly `work_stats` recompute and Helpful ranking snapshot.
 - `deploy-release.sh`: Production release deployment orchestrator with zero-downtime rolling restart.
@@ -35,19 +36,66 @@ Adding a build argument to the image requires the matching `ARG` in `web/Dockerf
 
 Auth is not part of the web image. `auth-staging` / `auth-prod` run one reviewed
 `AUTH_IMAGE` digest built from `auth-service/Dockerfile` by
-`.github/workflows/auth-image.yml`; neither environment builds its own. Set
-`AUTH_IMAGE` to the digest and the web app to `AUTH_SERVICE_URL=http://auth-<env>:3001`.
+`.github/workflows/auth-image.yml`; neither environment builds its own.
 
-- Only the auth container reads `.env.auth.<env>` (`BETTER_AUTH_SECRET`,
-  `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `BETTER_AUTH_URL`). The web
-  container never receives the signing or Google client secret.
-- Traefik routes `Host(<site>) && PathPrefix('/api/auth')` to the auth service
-  on the same public origin. `/auth/callback` stays on the web route and
-  forwards to `/api/auth/callback/google`, so the Google console registration
-  does not change.
-- The auth service uses `DATABASE_URL` from the stack environment. The
-  `auth_*` tables are created by `web/db/migrations/0035_better_auth.sql` via
-  the web entrypoint migration step.
+### Deployed vehicle: one auth-only Compose project per environment (BRAWUKA-1093)
+
+Auth deploys as its own single-service Dokploy Compose project, separate from
+the web application:
+
+| Environment | Dokploy Compose project | Compose file |
+| --- | --- | --- |
+| staging | `coffeemode-auth-staging` | `docker-compose.auth.staging.yml` |
+| production | `coffeemode-auth-prod` (at the prod cutover) | `docker-compose.auth.prod.yml` |
+
+Each file declares only `auth-<env>` on the external `dokploy-network`, with
+the network alias `auth-<env>`. **The first cutover is internal-only**: there
+is no Traefik router and no published port. `/api/auth/*` reaches the container
+through the existing same-origin passthrough
+`web/app/api/auth/[...all]/route.ts`, so the web Dokploy application needs only
+`AUTH_SERVICE_URL=http://auth-<env>:3001`. `/auth/callback` stays on the web
+route and forwards to `/api/auth/callback/google`, so the Google console
+registration does not change. The direct `PathPrefix('/api/auth')` router stays
+unconfigured in the deployed stack.
+
+Set these keys in the **auth Compose project environment** (the Dokploy Compose
+service's Environment tab, or a `--env-file` for a manual run):
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `AUTH_IMAGE` | yes | reviewed `ghcr.io/...@sha256:<digest>`; an empty value fails the deploy |
+| `DATABASE_URL` | yes | the same database the web application uses |
+| `SERVICE_ACCOUNT_ID` | no | default `00000000-0000-4000-a000-000000000001`; must match the web app when overridden |
+
+**A `SERVICE_ACCOUNT_ID` override must exist in the auth Compose project
+environment, not only on the web application** (BRAWUKA-1090 review). The
+identity-backfill guard treats every profile without an `auth_user` row as
+orphaned except this UUID; a mismatch blocks every sign-in.
+
+`.env.auth.<env>` is a host file next to the auth compose file, mounted only
+into the auth container. It is the only source of `BETTER_AUTH_URL`,
+`BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. The web
+container never receives the signing or Google client secret.
+
+The whole-stack `docker-compose.staging.yml` / `docker-compose.prod.yml` stay
+for local/manual runs only. For auth they are not the deployment vehicle: they
+also declare `web-*`, `cloudflared-*` and (prod) `db-*`, so deploying one next
+to the live stack starts a second web container and a second tunnel connector,
+and their auth service joins a `traefik-net` that the host does not have
+(Traefik watches only `dokploy-network`).
+
+Manual render of the deployed artifact:
+
+```bash
+cd deploy/dokploy
+AUTH_IMAGE=<reviewed digest> DATABASE_URL=<database url> \
+  docker compose -f docker-compose.auth.staging.yml \
+    --env-file .env.auth.staging config
+```
+
+- The auth service uses `DATABASE_URL` from the Compose project environment.
+  The `auth_*` tables are created by `web/db/migrations/0035_better_auth.sql`
+  via the web entrypoint migration step.
 
 ### Cutover order (mandatory)
 
@@ -58,7 +106,8 @@ Auth is not part of the web image. `auth-staging` / `auth-prod` run one reviewed
 3. Run the same command with `--apply`.
 4. Re-run the dry-run. Require **0 conflicts**, the expected user/account
    counts, and every non-service-account profile has an `auth_user` row.
-5. Start or restart `auth-<env>`. Only now may the first sign-in create users.
+5. Start the `coffeemode-auth-<env>` Compose project. Only now may the first
+   sign-in create users.
 
 The auth service refuses OAuth sign-in and session creation with
 `identity_backfill_pending` while any non-service-account profile lacks an
@@ -74,19 +123,21 @@ No `v*` tag convention exists yet, so the operative path is a manual dispatch:
    release commit.
 2. Copy the `ghcr.io/<owner>/coffeemode-auth@sha256:<digest>` line from the
    run summary.
-3. Set `AUTH_IMAGE` to that digest in `.env.staging` / `.env.prod` (the
-   examples use 64 zeros as a placeholder).
-4. Recreate `auth-<env>` after the web migration step.
+3. Set `AUTH_IMAGE` to that digest in the auth Compose project environment
+   (`coffeemode-auth-staging`; later `coffeemode-auth-prod`). The copy in
+   `.env.staging` / `.env.prod` serves the local/manual whole-stack path only.
+4. Recreate `coffeemode-auth-<env>` after the web migration step.
 
 Never deploy `latest` or a mutable tag.
-- `/health` is the container healthcheck and the Traefik load-balancer probe
-  (`/health`, 10 s interval). It reads `auth_user`, so a database that has not
-  run migration 0035 keeps the auth container out of the rotation instead of
-  receiving sign-in traffic.
+- `/health` is the container healthcheck. Its query reads `auth_user`, so a
+  database that has not run migration 0035 leaves the container unhealthy and
+  unable to receive sign-in traffic. A Traefik load-balancer probe applies only
+  if the direct `PathPrefix('/api/auth')` router is enabled later.
 - The auth image rolls independently: `upgrade-*.sh` and `rollback-prod.sh`
   change the web image only. When a release changes auth, set `AUTH_IMAGE` to
-  the matching digest and recreate `auth-<env>` as part of the same release,
-  and restore the previous digest on rollback.
+  the matching digest and recreate `coffeemode-auth-<env>` as part of the same
+  release, and restore the previous digest on rollback (BRAWUKA-1091 records
+  the digest in the release boundary).
 
 ## Edge Cache Rules: Contract vs Deployable Ruleset (BRAWUKA-834)
 

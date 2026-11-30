@@ -160,6 +160,9 @@ services:
       - "traefik.http.routers.coffeemode-auth-prod.priority=100"
       - "traefik.http.routers.coffeemode-auth-prod.service=coffeemode-auth-prod-svc"
       - "traefik.http.services.coffeemode-auth-prod-svc.loadbalancer.server.port=3001"
+      - "traefik.http.services.coffeemode-auth-prod-svc.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.coffeemode-auth-prod-svc.loadbalancer.healthcheck.interval=10s"
+      - "traefik.http.services.coffeemode-auth-prod-svc.loadbalancer.healthcheck.timeout=3s"
     deploy:
       update_config:
         order: start-first

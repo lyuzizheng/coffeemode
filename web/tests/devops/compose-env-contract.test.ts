@@ -16,7 +16,9 @@ const DEPLOY = path.join(REPO_ROOT, "deploy/dokploy");
 const APP_ENV = path.join(DEPLOY, ".env.prod.example");
 const DB_ENV = path.join(DEPLOY, ".env.prod.db.example");
 const AUTH_ENV = path.join(DEPLOY, ".env.auth.prod.example");
+const STAGING_APP_ENV = path.join(DEPLOY, ".env.staging.example");
 const COMPOSE = path.join(DEPLOY, "docker-compose.prod.yml");
+const STAGING_COMPOSE = path.join(DEPLOY, "docker-compose.staging.yml");
 
 const BOOTSTRAP_KEYS = ["POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "APP_DB_PASSWORD"];
 const FORBIDDEN_IN_APP_ENV = [...BOOTSTRAP_KEYS, "RESTORE_URL", "STAGING_RESTORE_URL", "PROD_RESTORE_URL"];
@@ -30,6 +32,15 @@ function envKeys(file: string): string[] {
     .split("\n")
     .filter((line) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(line))
     .map((line) => line.slice(0, line.indexOf("=")));
+}
+
+/** Unquoted value of one key in an env file. */
+function envValue(file: string, key: string): string | undefined {
+  const line = fs
+    .readFileSync(file, "utf8")
+    .split("\n")
+    .find((candidate) => candidate.startsWith(`${key}=`));
+  return line?.slice(key.length + 1);
 }
 
 /** The YAML block of one service, from its two-space key to the next one. */
@@ -196,6 +207,37 @@ describe("prod compose environment contract", () => {
       expect(db.APP_DB_PASSWORD).toBe("app-db-secret-value");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("pins AUTH_IMAGE to a sha256 digest in both environment examples", () => {
+    for (const file of [APP_ENV, STAGING_APP_ENV]) {
+      const value = envValue(file, "AUTH_IMAGE");
+      expect(value, `${file} must set AUTH_IMAGE`).toBeTruthy();
+      expect(value, `${file} must not deploy a mutable tag`).toMatch(
+        /^ghcr\.io\/[^@\s]+@sha256:[0-9a-f]{64}$/,
+      );
+    }
+    for (const file of [COMPOSE, STAGING_COMPOSE]) {
+      expect(fs.readFileSync(file, "utf8")).toContain("image: ${AUTH_IMAGE:?");
+    }
+  });
+
+  it("gives both auth services a Traefik load-balancer healthcheck", () => {
+    for (const [file, service] of [
+      [COMPOSE, "coffeemode-auth-prod-svc"],
+      [STAGING_COMPOSE, "coffeemode-auth-staging-svc"],
+    ] as const) {
+      const text = fs.readFileSync(file, "utf8");
+      for (const suffix of [
+        "loadbalancer.healthcheck.path=/health",
+        "loadbalancer.healthcheck.interval=10s",
+        "loadbalancer.healthcheck.timeout=3s",
+      ]) {
+        expect(text, `${file} is missing ${service}.${suffix}`).toContain(
+          `traefik.http.services.${service}.${suffix}`,
+        );
+      }
     }
   });
 

@@ -47,12 +47,41 @@ Auth is not part of the web image. `auth-staging` / `auth-prod` run one reviewed
   does not change.
 - The auth service uses `DATABASE_URL` from the stack environment. The
   `auth_*` tables are created by `web/db/migrations/0035_better_auth.sql` via
-  the web entrypoint migration step. On the first release that includes
-  migration 0035 — or on a fresh database — deploy web first, confirm it is
-  healthy, then deploy auth. Never point the auth container at a database the
-  web image has not migrated.
-- `/health` is the container healthcheck; it reads `auth_user`, so a database
-  that has not run migration 0035 keeps the auth container unhealthy instead of
+  the web entrypoint migration step.
+
+### Cutover order (mandatory)
+
+1. Deploy the web image that contains migration 0035; wait for `web-<env>` to
+   be healthy.
+2. Export Supabase auth and run the backfill dry-run:
+   `cd web && node scripts/auth-identity-migration.mjs --input export.json`.
+3. Run the same command with `--apply`.
+4. Re-run the dry-run. Require **0 conflicts**, the expected user/account
+   counts, and every non-service-account profile has an `auth_user` row.
+5. Start or restart `auth-<env>`. Only now may the first sign-in create users.
+
+The auth service refuses OAuth sign-in and session creation with
+`identity_backfill_pending` while any non-service-account profile lacks an
+`auth_user` row. A fresh database with no profiles passes the guard. Running
+auth before the backfill would mint a new UUID on first sign-in and make the
+later backfill abort with `email_bound_to_other_user`.
+
+### Publishing the auth image
+
+No `v*` tag convention exists yet, so the operative path is a manual dispatch:
+
+1. GitHub Actions → **Auth Image** → **Run workflow**, on `main` or the
+   release commit.
+2. Copy the `ghcr.io/<owner>/coffeemode-auth@sha256:<digest>` line from the
+   run summary.
+3. Set `AUTH_IMAGE` to that digest in `.env.staging` / `.env.prod` (the
+   examples use 64 zeros as a placeholder).
+4. Recreate `auth-<env>` after the web migration step.
+
+Never deploy `latest` or a mutable tag.
+- `/health` is the container healthcheck and the Traefik load-balancer probe
+  (`/health`, 10 s interval). It reads `auth_user`, so a database that has not
+  run migration 0035 keeps the auth container out of the rotation instead of
   receiving sign-in traffic.
 - The auth image rolls independently: `upgrade-*.sh` and `rollback-prod.sh`
   change the web image only. When a release changes auth, set `AUTH_IMAGE` to

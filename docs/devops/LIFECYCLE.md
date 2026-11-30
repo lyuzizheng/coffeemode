@@ -199,6 +199,17 @@ identifies its probes with the same UA.
   5. **Zero-Downtime Rolling Swap & Convergence**: Triggers Dokploy rolling update. Waits for deployment convergence before running smoke tests. Traefik directs traffic to the new container once `/api/health` reports healthy.
   6. **Post-Deployment Verification**: Runs automated smoke tests (`scripts/devops/smoke-test.sh prod`).
 
+**Standalone auth image and cutover order (BRAWUKA-1082)**: publish the auth
+image by manual dispatch of the **Auth Image** workflow (no `v*` tag convention
+exists yet), copy the `@sha256:` digest from the run summary, and set
+`AUTH_IMAGE` in both environments. The auth container is recreated only after
+the web migration step. On the cutover release the mandatory order is: web +
+migration 0035 → backfill dry-run → `--apply` → verify 0 conflicts → start
+`auth-<env>`. The auth service refuses sign-in and session creation with
+`identity_backfill_pending` while any non-service-account profile lacks an
+`auth_user` row. Rollback restores the previous `AUTH_IMAGE` digest together
+with the previous web image.
+
 ### Phase 5: Instant Production Rollback
 - **Trigger**: Anomaly, elevated error rates, or failed post-deploy smoke tests.
 - **Executor**: `scripts/devops/rollback-prod.sh`.

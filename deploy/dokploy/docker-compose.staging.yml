@@ -129,6 +129,9 @@ services:
       - "traefik.http.routers.coffeemode-auth-staging.priority=100"
       - "traefik.http.routers.coffeemode-auth-staging.service=coffeemode-auth-staging-svc"
       - "traefik.http.services.coffeemode-auth-staging-svc.loadbalancer.server.port=3001"
+      - "traefik.http.services.coffeemode-auth-staging-svc.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.coffeemode-auth-staging-svc.loadbalancer.healthcheck.interval=10s"
+      - "traefik.http.services.coffeemode-auth-staging-svc.loadbalancer.healthcheck.timeout=3s"
     deploy:
       resources:
         limits:

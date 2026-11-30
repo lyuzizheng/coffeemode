@@ -1,11 +1,11 @@
 # Pending User Actions
 
 > **2026-11-30 — Supabase is retired (ADR-0011, BRAWUKA-1082).** Sections 1–3
-> below are historical. The current owner actions are: a Google OAuth client per
-> environment with `{site}/auth/callback`, a 32+ character
-> `BETTER_AUTH_SECRET`, the reviewed `AUTH_IMAGE` digest, and the environment
-> database. Do not provision new Supabase keys or users; see
-> `deploy/dokploy/.env.auth.<env>.example`.
+> below are historical, except §1b, which is the current closed-beta runbook.
+> The current owner actions are: a Google OAuth client per environment with
+> `{site}/auth/callback`, a 32+ character `BETTER_AUTH_SECRET`, the reviewed
+> `AUTH_IMAGE` digest, and the environment database. Do not provision new
+> Supabase keys or users; see `deploy/dokploy/.env.auth.<env>.example`.
 
 
 Things only the repo owner can provide or approve — account creation, credential
@@ -43,14 +43,21 @@ Status legend: `[ ]` needed, `[~]` partially done, `[x]` done.
 
 ## 1b. Closed beta gate (BRAWUKA-970) — unlocks the invited-only launch
 
-- [ ] Supabase project (production, then staging) → Authentication → **Providers → Email: turn OFF "Allow new users to sign up"**. Google stays enabled; there is no public registration path in the app either (no signup page, no password provider). With sign-ups closed, a Google sign-in cannot create an account — the operator provisions each invited address first (next item).
-- [ ] **No SQL hook.** ADR-0010 keeps Supabase Auth in its own database, so a `before-user-created` SQL hook installed by the app's migrations could not be configured and must not be. Admission is enforced by the app (roster + guards) and by the sign-up switch above.
-- [ ] Invite **and provision** testers from a shell that has the deployment's `DATABASE_URL`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY` (never commit addresses; the row's `note` is the roster):
-  - `node scripts/beta-allowlist.mjs add someone@example.com --note "invited by <who>, <why>"` — writes the roster row, then provisions the Supabase Auth user (prints `provisioned` or `already provisioned`). Without the secret key it prints the dashboard step instead: Authentication → Users → **Add user** with that email before the first sign-in.
-  - `node scripts/beta-allowlist.mjs list` (roster) · `node scripts/beta-allowlist.mjs remove someone@example.com` (revoke; history kept; the next request is refused even though the Auth account still exists)
+- [ ] **No Supabase Auth setup.** `beta_allowlist` in the environment
+  Postgres is the only grant. Do not create users in a Supabase dashboard or
+  run an Auth Admin command for this gate. The standalone auth service creates
+  the `auth_user` row on the invited address's first Google sign-in.
+- [ ] Invite testers from a shell that has the deployment's `DATABASE_URL`
+  (never commit addresses; the row's `note` is the roster):
+  - `node web/scripts/beta-allowlist.mjs add someone@example.com --note "invited by <who>, <why>"` — writes the roster row. The first sign-in creates the auth user.
+  - `node web/scripts/beta-allowlist.mjs list` (roster) · `node web/scripts/beta-allowlist.mjs remove someone@example.com` (revoke; history kept; live sessions are deleted in the same transaction, so the next request is refused)
+- [ ] No sign-up switch and no SQL hook. The auth service refuses an
+  uninvited address in `validateUserInfo` before user creation or account
+  linking, and in `session.create.before` before a session row. A legacy
+  Supabase project does not participate in admission.
 - [ ] Leave `BETA_MODE` unset in production: the build ships gated (`beta.enabled: true` in `web/config/app.yaml`). Staging is the exception and carries `BETA_MODE=0` in the Dokploy application env (set 2026-11-26, BRAWUKA-1043) because the nightly QA matrix needs an open product; a gate-on acceptance window flips it to `1` and back, and the roster in the staging database decides admission while it is on. Flip back before the nightly round — a `BETA_MODE`-only flip leaves the edge ruleset untouched and owes no purge (`docs/design/beta-gate-v1.md` §9).
 - [ ] Apply the generated edge ruleset and purge once: `deploy/dokploy/cloudflare-cache-rules.json` now carries a single `/cafes/*` bypass (BRAWUKA-970) — run `scripts/devops/apply-cache-rules.sh --apply` with Cloudflare credentials (BRAWUKA-967's access path), then purge the zone's `/cafes/*` URLs once so entries cached under the old policy cannot outlive the switch. Record the applied ruleset's rule ID/description in the deploy log.
-- [ ] Real-account acceptance (release gate, BRAWUKA-972 criterion 5): provide **one allowlisted** and **one non-allowlisted** Google address plus an interactive login window. Then follow `docs/design/beta-gate-v1.md` §9 "Real-account acceptance": three screenshots + the Supabase Users page. The non-allowlisted attempt should leave no new Auth user (sign-ups closed); delete any account created during an earlier open-signup period by hand. Staging ships `BETA_MODE=0` for the nightly QA matrix (BRAWUKA-1043), so flip that deployment to `1` for this window and back afterwards — the three states are captured against a gated deployment.
+- [ ] Real-account acceptance (release gate, BRAWUKA-972 criterion 5): provide **one allowlisted** and **one non-allowlisted** Google address plus an interactive login window. Then follow `docs/design/beta-gate-v1.md` §9 "Real-account acceptance": three screenshots plus a `select 1 from auth_user where email = '<non-allowlisted>'` result that returns no row. No Supabase console is involved. Staging ships `BETA_MODE=0` for the nightly QA matrix (BRAWUKA-1043), so flip that deployment to `1` for this window and back afterwards — the three states are captured against a gated deployment.
 
 ## 2. Postgres (primary database — Supabase, per 0004 decision 34a, owner 2026-08-28)
 

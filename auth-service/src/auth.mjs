@@ -18,6 +18,8 @@ import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 
 const COOKIE_PREFIX = "cm_auth";
+const DEFAULT_SERVICE_ACCOUNT_ID = "00000000-0000-4000-a000-000000000001";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SESSION_EXPIRES_IN = 60 * 60 * 24 * 7;
 const SESSION_UPDATE_AGE = 60 * 60 * 24;
 // `.supabase.co` / `.supabase.in` keep pre-cutover avatars that still live in
@@ -39,6 +41,16 @@ function positiveInt(raw, fallback) {
 function nonEmpty(raw) {
   const value = raw?.trim();
   return value ? value : undefined;
+}
+
+/** Obvious template values must not boot a real environment. */
+function isPlaceholder(value) {
+  return /^(change[_-]?me|replace[_-]?me|your[-_ ]|placeholder|example)/i.test(value.trim());
+}
+
+function serviceAccountId(raw) {
+  const value = nonEmpty(raw);
+  return value && UUID_RE.test(value) ? value : DEFAULT_SERVICE_ACCOUNT_ID;
 }
 
 function log(line) {
@@ -75,10 +87,14 @@ export function readConfig(env = process.env) {
 
   const missing = [];
   if (!baseURL) missing.push("BETTER_AUTH_URL");
-  if (!secret || secret.length < 32) missing.push("BETTER_AUTH_SECRET (32+ chars)");
+  if (!secret || secret.length < 32 || isPlaceholder(secret)) {
+    missing.push("BETTER_AUTH_SECRET (32+ chars, not a placeholder)");
+  }
   if (!databaseUrl) missing.push("DATABASE_URL");
   if (!googleClientId) missing.push("GOOGLE_CLIENT_ID");
-  if (!googleClientSecret) missing.push("GOOGLE_CLIENT_SECRET");
+  if (!googleClientSecret || isPlaceholder(googleClientSecret)) {
+    missing.push("GOOGLE_CLIENT_SECRET (not a placeholder)");
+  }
   if (missing.length > 0) {
     throw new Error(`auth service is not configured; missing: ${missing.join(", ")}`);
   }
@@ -100,7 +116,26 @@ export function readConfig(env = process.env) {
     port: positiveInt(env.PORT, 3001),
     host: nonEmpty(env.HOST) ?? "0.0.0.0",
     displayNameMax: positiveInt(env.PROFILE_DISPLAY_NAME_MAX, 24),
+    serviceAccountId: serviceAccountId(env.SERVICE_ACCOUNT_ID),
   };
+}
+
+/**
+ * True while an existing profile has no matching auth row. That is the
+ * pre-cutover state: Supabase profiles exist, the identity backfill has not
+ * run, and a first sign-in would mint a new UUID and break ownership. The
+ * service-account row is the only legitimate mismatch.
+ */
+export async function identityBackfillPending(pool, serviceAccount) {
+  const { rows } = await pool.query(
+    `select 1
+       from profiles p
+      where p.id <> $1
+        and not exists (select 1 from auth_user u where u.id = p.id)
+      limit 1`,
+    [serviceAccount],
+  );
+  return rows.length > 0;
 }
 
 export function sanitizeAvatar(raw) {
@@ -181,6 +216,10 @@ export function createAuthService(env = process.env) {
         if (source.method !== "oauth" || source.oauth?.providerId !== "google") {
           return { error: "provider_not_allowed" };
         }
+        if (await identityBackfillPending(pool, config.serviceAccountId)) {
+          log({ type: "auth.backfill_pending", route: `auth ${source.action}` });
+          return { error: "identity_backfill_pending" };
+        }
         const decision = await betaDecision(pool, user.email);
         if (decision.allowed) return;
         log({
@@ -244,6 +283,13 @@ export function createAuthService(env = process.env) {
       session: {
         create: {
           before: async (session) => {
+            if (await identityBackfillPending(pool, config.serviceAccountId)) {
+              log({ type: "auth.backfill_pending", route: "auth session.create" });
+              throw new APIError("FORBIDDEN", {
+                code: "identity_backfill_pending",
+                message: "identity_backfill_pending",
+              });
+            }
             const { rows } = await pool.query("select email from auth_user where id = $1", [
               session.userId,
             ]);

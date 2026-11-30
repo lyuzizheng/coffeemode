@@ -91,6 +91,15 @@ Google sign-in stays the only provider.
 
 ### 5. Cutover and rollback
 
+- The mandatory order is: web image + migration 0035 → backfill dry-run →
+  backfill `--apply` → verify 0 conflicts and that every non-service-account
+  profile has an `auth_user` row → start auth. Starting auth first would mint a
+  new UUID on first sign-in and make the later backfill abort with
+  `email_bound_to_other_user`.
+- The auth service enforces that order: `validateUserInfo` and
+  `session.create.before` return/throw `identity_backfill_pending` while any
+  non-service-account profile has no `auth_user` row. A fresh database passes
+  the guard.
 - Backfill (`auth-identity-migration.mjs`) is dry-run by default. Apply runs in
   one transaction, is idempotent, and verifies that every planned user and
   account exists after the write.
@@ -106,7 +115,9 @@ Google sign-in stays the only provider.
 
 - `auth-service/Dockerfile` builds from `node:22-alpine` and the official npm
   package. `auth-image.yml` publishes one image; both environments deploy the
-  same reviewed digest (`AUTH_IMAGE`).
+  same reviewed digest (`AUTH_IMAGE`). No `v*` release tag exists yet, so the
+  operative publish path is a manual workflow dispatch; the run summary records
+  the digest.
 - `deploy/dokploy/docker-compose.{staging,prod}.yml` define `auth-staging` /
   `auth-prod` with no published port, a `/health` check, and the path router.
 - Auth secrets live in `.env.auth.staging` / `.env.auth.prod`, mounted only

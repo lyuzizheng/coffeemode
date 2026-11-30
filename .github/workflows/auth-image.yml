@@ -4,8 +4,8 @@ name: Auth Image
 # digest (BRAWUKA-1082 / BRAWUKA-1083 Option A). Staging and production deploy
 # `ghcr.io/<owner>/coffeemode-auth@sha256:<digest>`; neither builds its own.
 #
-# Not a PR gate. A release tag (`v*`) publishes; manual dispatch republishes
-# on demand.
+# Not a PR gate. No `v*` release-tag convention exists yet, so manual dispatch
+# is the operative publish path; the `v*` trigger stays for a future tag flow.
 
 on:
   push:

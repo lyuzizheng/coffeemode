@@ -7,6 +7,7 @@ import pg from "pg";
 import {
   betaDecision,
   createAuthService,
+  identityBackfillPending,
   profileFields,
   readConfig,
   sanitizeAvatar,
@@ -105,6 +106,21 @@ describe("auth service", () => {
         assert.doesNotMatch(error.message, /localhost/);
         return true;
       },
+    );
+  });
+
+  it("rejects placeholder secrets", () => {
+    assert.throws(
+      () => readConfig({ ...ENV, BETTER_AUTH_SECRET: "CHANGE_ME_32_PLUS_RANDOM_CHARACTERS" }),
+      (error) => {
+        assert.match(error.message, /BETTER_AUTH_SECRET/);
+        assert.doesNotMatch(error.message, /CHANGE_ME/);
+        return true;
+      },
+    );
+    assert.throws(
+      () => readConfig({ ...ENV, GOOGLE_CLIENT_SECRET: "your-google-client-secret" }),
+      /GOOGLE_CLIENT_SECRET/,
     );
   });
 
@@ -212,6 +228,60 @@ describe("auth service", () => {
       (error) => error?.body?.code === "beta_not_allowed",
     );
     await admin.query("delete from auth_user where id = $1", [outsiderId]);
+  });
+
+  it("refuses sign-in while a profile has no auth row", async () => {
+    const orphanId = randomUUID();
+    const orphanEmail = `legacy-${randomUUID()}@example.com`;
+    assert.equal(
+      await identityBackfillPending(service.pool, service.config.serviceAccountId),
+      false,
+      "a fresh database must pass the backfill guard",
+    );
+
+    await admin.query(
+      `insert into profiles (id, display_name) values ($1, 'Legacy Nomad')`,
+      [orphanId],
+    );
+    try {
+      assert.equal(
+        await identityBackfillPending(service.pool, service.config.serviceAccountId),
+        true,
+      );
+      const validate = service.auth.options.user.validateUserInfo;
+      assert.deepEqual(
+        await validate({
+          user: { email: EMAIL },
+          source: { method: "oauth", action: "sign-in", oauth: { providerId: "google" } },
+        }),
+        { error: "identity_backfill_pending" },
+      );
+      const before = service.auth.options.databaseHooks.session.create.before;
+      await assert.rejects(
+        () =>
+          before({
+            id: randomUUID(),
+            userId: orphanId,
+            token: randomUUID(),
+            expiresAt: new Date(Date.now() + 60_000),
+          }),
+        (error) => error?.body?.code === "identity_backfill_pending",
+      );
+
+      await admin.query(
+        `insert into auth_user (id, name, email, email_verified)
+         values ($1, 'Legacy Nomad', $2, true)`,
+        [orphanId, orphanEmail],
+      );
+      assert.equal(
+        await identityBackfillPending(service.pool, service.config.serviceAccountId),
+        false,
+        "the guard clears once every profile has an auth row",
+      );
+    } finally {
+      await admin.query("delete from auth_user where id = $1", [orphanId]);
+      await admin.query("delete from profiles where id = $1", [orphanId]);
+    }
   });
 
   it("verifies an opaque session token on the real handler", async () => {

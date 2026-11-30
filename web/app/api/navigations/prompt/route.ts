@@ -12,7 +12,7 @@ import { navigationPromptQueue } from "@/lib/db/navigations";
  * and a guest has no queue to read — `{ prompt: null }` is the answer, not a
  * 401 that surfaces as a console network error on a page that works. A guest
  * consult never touches Postgres, so the anonymous cost is the guard alone.
- * DG76's anonymous *sessions* (Supabase anonymous sign-in) still arrive with
+ * DG76's anonymous sessions (pre-login visitors) still arrive with
  * a user id and read their real queue.
  *
  * The client fetches lazily after the surface reaches idle (DG77) and shows

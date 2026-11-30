@@ -142,13 +142,14 @@ seo:
     # Only these statuses may sit in shared cache. Every other status — the
     # gone-cafe 404, 500s, redirects — MUST bypass.
     cacheableStatuses: [200]
-    # A response carrying Set-Cookie (Supabase session refresh via the proxy)
-    # MUST bypass, otherwise a refreshed session cookie is cached cross-user.
+    # A response carrying Set-Cookie (Better Auth session refresh via the
+    # proxy) MUST bypass, otherwise a refreshed session cookie is cached
+    # cross-user.
     bypassOnSetCookieResponse: true
-    # Request-cookie name prefixes that force an edge bypass (Supabase
-    # session cookies). The origin cannot see the edge cache key, so this is
-    # a CDN-rule condition, not an origin header.
-    bypassOnRequestCookiePrefixes: ["sb-"]
+    # Request-cookie name prefixes that force an edge bypass (Better Auth
+    # session and viewer cookies). The origin cannot see the edge cache key,
+    # so this is a CDN-rule condition, not an origin header.
+    bypassOnRequestCookiePrefixes: ["__Secure-cm_auth.", "cm_auth.", "cm_viewer"]
     # The shell is content-negotiated (cookie/Accept-Language, DG110), but
     # Next overwrites Vary on App Router HTML with its internal
     # `rsc, next-router-*` set, so origin-declared Vary never ships and the
@@ -298,12 +299,13 @@ runtimeConfig:
     sMaxAgeSeconds: 60
     staleWhileRevalidateSeconds: 300
 
-# Sign-in surfaces (BRAWUKA-789): OAuth providers that exist in Supabase AND
+# Sign-in surfaces (BRAWUKA-789): OAuth providers enabled in Better Auth AND
 # render on the login gates. `lib/auth/providers.ts` owns the id universe;
 # this ordered list is the enablement + render contract — first entry is the
 # primary CTA. A provider not listed here is not in the DOM (not disabled —
-# absent). Apple stays out until the Supabase provider exists (BRAWUKA-12,
-# GH #143): the button must never promise a path Supabase would reject.
+# absent). Apple stays out until its Better Auth provider is configured
+# (BRAWUKA-12, GH #143): the button must never promise a path the server
+# would reject.
 auth:
   providers:
     - google
@@ -330,6 +332,7 @@ beta:
     - /sitemap.xml
     - /~offline
     - /auth/callback
+    - /auth/error
   # Invitation inbox behind the beta page's request link. One line to change —
   # the address is a product parameter, not copy.
   inviteEmail: lvzizhengde@gmail.com

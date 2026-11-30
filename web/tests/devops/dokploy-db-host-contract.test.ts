@@ -4,14 +4,12 @@ import { describe, expect, it } from "vitest";
 import {
   DATABASE_VARS,
   assertLocalDatabaseTargets,
-  isHostedDatabaseHost,
-  singleEnvValue,
 } from "./lib/dokploy-db-env";
 
 /**
  * BRAWUKA-1012: application data lives in the environment's Dokploy Postgres
- * (ADR-0010 §1-2); Supabase keeps Auth only. This suite is the regression gate
- * for the two Dokploy env templates.
+ * (ADR-0010 §1-2) and Better Auth lives in that same database (ADR-0011).
+ * This suite is the regression gate for the two Dokploy env templates.
  *
  * The gate itself (assignment forms, effective host/port, provider check) lives
  * in `lib/dokploy-db-env.ts`; this file is the case matrix. It covers both
@@ -21,11 +19,10 @@ import {
  * hostname, a duplicate assignment in either Compose spelling, an empty
  * authority host, and an omitted port.
  *
- * `NEXT_PUBLIC_SUPABASE_URL` is Auth, not database configuration: it stays a
- * Supabase URL and this gate deliberately ignores it. The concrete database
- * host is environment-supplied (BRAWUKA-1016), so the tracked templates keep a
- * `<...-db-host>` placeholder and the gate substitutes a sentinel before
- * parsing — a real host in Dokploy env goes through the same checks.
+ * The concrete database host is environment-supplied (BRAWUKA-1016), so the
+ * tracked templates keep a `<...-db-host>` placeholder and the gate
+ * substitutes a sentinel before parsing — a real host in Dokploy env goes
+ * through the same checks.
  */
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -72,15 +69,6 @@ const NORMALIZED_HOSTED_HOSTS = [
 describe("Dokploy env templates — local database targets", () => {
   it.each(TEMPLATES)("$env template keeps both database URLs on the local service", ({ env, file }) => {
     assertLocalDatabaseTargets(fs.readFileSync(file, "utf8"), env);
-  });
-
-  it.each(TEMPLATES)("$env template keeps the Auth URL on Supabase", ({ env, file }) => {
-    // Auth is the one legitimate Supabase URL in these files. If the gate ever
-    // starts rejecting `NEXT_PUBLIC_SUPABASE_URL`, this fails together with it.
-    const authUrl = singleEnvValue(fs.readFileSync(file, "utf8"), "NEXT_PUBLIC_SUPABASE_URL", env);
-    const parsed = new URL(authUrl);
-    expect(parsed.protocol).toBe("https:");
-    expect(isHostedDatabaseHost(parsed.hostname)).toBe(true);
   });
 
   it.each(TEMPLATES)("$env template rejects a hosted database regression", ({ env, file }) => {
@@ -190,15 +178,6 @@ describe("Dokploy env templates — local database targets", () => {
         new RegExp(`${key} must state port 5432 explicitly`),
       );
     }
-  });
-
-  it("rejects a hosted Auth host reused as the database URL", () => {
-    // The Auth URL is legitimate; copying it into DATABASE_URL is not.
-    const prod = fs.readFileSync(path.join(DEPLOY, ".env.prod.example"), "utf8");
-    const authUrl = singleEnvValue(prod, "NEXT_PUBLIC_SUPABASE_URL", "production");
-    const hosted = new URL(authUrl).hostname.replace(/^/, "db.");
-    const mutated = withDatabaseUrl(prod, "DATABASE_URL", databaseUrl(hosted));
-    expect(() => assertLocalDatabaseTargets(mutated, "production")).toThrow(/hosted Supabase/);
   });
 
   it("does not over-match lookalike hosts", () => {

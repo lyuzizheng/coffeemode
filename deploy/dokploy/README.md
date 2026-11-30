@@ -7,6 +7,7 @@ This directory contains Dokploy VPS deployment configurations, operational scrip
 - `docker-compose.prod.yml`: Production Compose stack for VPS deployment.
 - `docker-compose.staging.yml`: Staging Compose stack for VPS deployment.
 - `.env.prod.example` / `.env.staging.example`: Application environment templates (mounted into the web container — no bootstrap or recovery credentials).
+- `.env.auth.prod.example` / `.env.auth.staging.example`: Auth-container-only templates (`BETTER_AUTH_SECRET`, Google client, public URL). Mounted as `.env.auth.prod` / `.env.auth.staging`; never into the web container.
 - `.env.prod.db.example`: Postgres initialization inputs for `db-prod` only (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`).
 - `nightly-recompute.sh`: Canonical script for nightly `work_stats` recompute and Helpful ranking snapshot.
 - `deploy-release.sh`: Production release deployment orchestrator with zero-downtime rolling restart.
@@ -29,6 +30,63 @@ The running web services (`coffeemode-web-staging` / `coffeemode-web-prod`) are 
 `web/Dockerfile` fails the build when it is missing or any other value, because the value cannot be recovered later: `next.config.ts` serializes the CSP at build time from `APP_ENV`, and the Cloudflare zone injects the Web Analytics beacon into every hostname, so an unset value bakes a policy that blocks that beacon on every page load. `resolveR2PublicHost` reads the same variable and falls back to the production CDN without it. The runtime `env_file` / application environment does **not** supply build arguments; setting `APP_ENV` there only fixes the runtime heartbeat, never the CSP.
 
 Adding a build argument to the image requires the matching `ARG` in `web/Dockerfile` and a Dokploy application setting. The staging and production compose files declare `APP_ENV` as a build arg too, for the manual `docker compose up` path only.
+
+## Standalone Auth Container (BRAWUKA-1082, ADR-0011)
+
+Auth is not part of the web image. `auth-staging` / `auth-prod` run one reviewed
+`AUTH_IMAGE` digest built from `auth-service/Dockerfile` by
+`.github/workflows/auth-image.yml`; neither environment builds its own. Set
+`AUTH_IMAGE` to the digest and the web app to `AUTH_SERVICE_URL=http://auth-<env>:3001`.
+
+- Only the auth container reads `.env.auth.<env>` (`BETTER_AUTH_SECRET`,
+  `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `BETTER_AUTH_URL`). The web
+  container never receives the signing or Google client secret.
+- Traefik routes `Host(<site>) && PathPrefix('/api/auth')` to the auth service
+  on the same public origin. `/auth/callback` stays on the web route and
+  forwards to `/api/auth/callback/google`, so the Google console registration
+  does not change.
+- The auth service uses `DATABASE_URL` from the stack environment. The
+  `auth_*` tables are created by `web/db/migrations/0035_better_auth.sql` via
+  the web entrypoint migration step.
+
+### Cutover order (mandatory)
+
+1. Deploy the web image that contains migration 0035; wait for `web-<env>` to
+   be healthy.
+2. Export Supabase auth and run the backfill dry-run:
+   `cd web && node scripts/auth-identity-migration.mjs --input export.json`.
+3. Run the same command with `--apply`.
+4. Re-run the dry-run. Require **0 conflicts**, the expected user/account
+   counts, and every non-service-account profile has an `auth_user` row.
+5. Start or restart `auth-<env>`. Only now may the first sign-in create users.
+
+The auth service refuses OAuth sign-in and session creation with
+`identity_backfill_pending` while any non-service-account profile lacks an
+`auth_user` row. A fresh database with no profiles passes the guard. Running
+auth before the backfill would mint a new UUID on first sign-in and make the
+later backfill abort with `email_bound_to_other_user`.
+
+### Publishing the auth image
+
+No `v*` tag convention exists yet, so the operative path is a manual dispatch:
+
+1. GitHub Actions → **Auth Image** → **Run workflow**, on `main` or the
+   release commit.
+2. Copy the `ghcr.io/<owner>/coffeemode-auth@sha256:<digest>` line from the
+   run summary.
+3. Set `AUTH_IMAGE` to that digest in `.env.staging` / `.env.prod` (the
+   examples use 64 zeros as a placeholder).
+4. Recreate `auth-<env>` after the web migration step.
+
+Never deploy `latest` or a mutable tag.
+- `/health` is the container healthcheck and the Traefik load-balancer probe
+  (`/health`, 10 s interval). It reads `auth_user`, so a database that has not
+  run migration 0035 keeps the auth container out of the rotation instead of
+  receiving sign-in traffic.
+- The auth image rolls independently: `upgrade-*.sh` and `rollback-prod.sh`
+  change the web image only. When a release changes auth, set `AUTH_IMAGE` to
+  the matching digest and recreate `auth-<env>` as part of the same release,
+  and restore the previous digest on rollback.
 
 ## Edge Cache Rules: Contract vs Deployable Ruleset (BRAWUKA-834)
 

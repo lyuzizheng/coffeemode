@@ -1,12 +1,12 @@
-import type { SessionUser } from "./get-user";
+import type { SessionUser } from "./session-user";
 
 /**
  * Proxy → page verified-user handoff (BRAWUKA-644).
  *
- * The proxy runs `auth.getUser()` on cafe GET/HEAD requests and forwards the
+ * The proxy verifies the session on cafe GET/HEAD requests and forwards the
  * verified identity on this header; the page needs the same identity for
- * `loadMapSession`. Without this header the page re-verifies over the
- * network — two `getUser()` calls per signed-in cafe page view.
+ * `loadMapSession`. Without this header the page re-verifies the session —
+ * two session reads per signed-in cafe page view.
  *
  * The header carries only display-relevant identity fields (id, email, and
  * the `profileFromUser` display-name/avatar candidates) — never the full
@@ -24,12 +24,12 @@ import type { SessionUser } from "./get-user";
  * Bounds: metadata strings are capped at encode time (names 128 chars,
  * avatar URLs 2048), and the whole value at 8 KiB — an oversized identity
  * refuses to encode instead of throwing into the proxy, and the page falls
- * back to its own `getUser()`.
+ * back to its own session read.
  *
  * Trust: the proxy strips inbound copies before routing, so only a value it
  * set itself ever reaches a page. This module is imported by BOTH the proxy
  * bundle and server bundles — keep it free of `server-only`, `next/*`, and
- * supabase imports (types only), and free of `Buffer` (the TextEncoder +
+ * auth-service imports (types only), and free of `Buffer` (the TextEncoder +
  * `btoa`/`atob` pair works in the proxy bundle too).
  */
 export const VERIFIED_USER_HEADER = "x-verified-user";
@@ -108,7 +108,7 @@ function toHeaderMetadata(meta: unknown): Record<string, string> | undefined {
  * Serialize the verified result for the request header. ASCII-safe for any
  * Unicode display name. Throws only for a missing id or an oversized
  * identity — callers (the proxy) treat that as "skip the header" so the
- * page falls back to its own `getUser()`.
+ * page falls back to its own session read.
  */
 export function encodeVerifiedUser(user: SessionUser | null): string {
   if (!user) return "null";
@@ -166,7 +166,7 @@ export function decodeVerifiedUser(raw: string | null): SessionUser | null | und
 /**
  * Encode and stamp the header; `false` (never a throw) when the identity is
  * oversized — the proxy then forwards without the header and the page falls
- * back to its own `getUser()`. A failed attempt leaves no stale value.
+ * back to its own session read. A failed attempt leaves no stale value.
  */
 export function trySetVerifiedUserHeader(headers: Headers, user: SessionUser | null): boolean {
   try {

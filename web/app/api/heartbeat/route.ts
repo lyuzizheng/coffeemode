@@ -15,15 +15,13 @@ function resolveEnv(): string {
 /**
  * GET /api/heartbeat
  *
- * Keepalive + uptime probe (BRAWUKA-284). Runs one real `select 1` so the
- * Supabase free-tier staging project sees genuine database activity — a
- * static JSON response would not count as activity and would not keep the
- * project awake. Unauthenticated by design; the body carries no secrets.
- * Nothing polls this on a schedule right now: the Better Stack uptime monitor
- * that used to (every 5–10 min) was deleted with Better Stack itself
- * (BRAWUKA-611), and its replacement — a Cloudflare cron Worker probe — is
- * still P1-1. Until that lands, the only caller is the smoke test. 503 on DB
- * failure is the alert signal. The WAF rule (BRAWUKA-237) whitelists
+ * Database readiness + uptime probe. Runs one real `select 1` so a deployment
+ * check proves the app reaches Postgres, not just the HTTP listener. The
+ * hosted-auth keepalive this endpoint originally served is retired with
+ * Supabase (BRAWUKA-1082); it remains the cheapest end-to-end DB check.
+ *
+ * Unauthenticated by design; the body carries no secrets. 503 on DB failure is
+ * the alert signal. The WAF rule (BRAWUKA-237) whitelists
  * `cafemood-smoke/1.0`; curl's default UA is challenged at the edge.
  */
 export const GET = apiRoute(

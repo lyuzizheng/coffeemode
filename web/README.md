@@ -9,7 +9,7 @@ Design system: `../docs/specs/0002-design-system.md`.
 - React 19
 - Tailwind CSS v4 + HeroUI v3 (no Provider needed; `@import "@heroui/styles"`)
 - next-intl (en primary, zh secondary), next-themes (class strategy)
-- Supabase auth (Apple + Google OAuth) and Supabase-hosted Postgres/PostGIS for app data (spec 0001 §Data layer, spec 0010)
+- Standalone Better Auth (Google OAuth) and the environment PostGIS database for app data (ADR-0011, spec 0010)
 
 The Node baseline includes the `next/og` fix for
 [CVE-2026-94545](https://github.com/vercel/next.js/security/advisories/GHSA-vcvr-r3jv-pc5j)

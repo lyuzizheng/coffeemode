@@ -130,7 +130,7 @@ export const ACCESS_FETCH_RESOURCE_TYPES = Object.freeze([
  * AND to subresource types. Each Access host gets one `*://host/*` pattern
  * per `ACCESS_FETCH_RESOURCE_TYPES` entry; the bare
  * `*.cloudflareaccess.com` rule becomes `*://*.cloudflareaccess.com/*`, which
- * the Fetch domain matches per-request URL. The staging Supabase host stays
+ * the Fetch domain matches per-request URL. Third-party API hosts stay
  * OUT of this set (BRAWUKA-593): it is a third-party API, not behind our
  * Access application, so its requests are never paused for injection. No
  * catch-all pattern is ever emitted, and no pattern can match a Document
@@ -153,7 +153,7 @@ export function buildAccessFetchPatterns() {
  * Decide whether a paused request URL may receive the Access token pair:
  * http(s) only, and its hostname must match `isAccessHost` — the
  * Access-protected subset, NOT the full navigation allowlist (BRAWUKA-593:
- * the staging Supabase host is navigable but must never receive the token
+ * a third-party API host, if any, is navigable but must never receive the token
  * pair). Fail-closed: unparsable URLs, non-http(s) schemes, and off-scope
  * hosts all return false.
  *

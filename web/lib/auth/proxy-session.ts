@@ -1,133 +1,146 @@
-import { createServerClient } from "@supabase/ssr";
 import { NextRequest, NextResponse } from "next/server";
-import type { SessionUser } from "./get-user";
-import { trySetVerifiedUserHeader } from "./verified-user";
+
 import { logError } from "@/lib/observability/server-log";
+import { toSessionUser, type SessionUser } from "./session-user";
+import {
+  AUTH_SESSION_EXPIRES_IN_SECONDS,
+  VIEWER_COOKIE,
+  sessionCookieNames,
+  usesSecureCookies,
+} from "./env";
+import { findLiveSession, refreshSessionIfDue, sessionTokenFromCookieValue } from "./session-store";
+import { trySetVerifiedUserHeader } from "./verified-user";
 
 /**
- * Proxy-side session refresh + user verification (split from proxy.ts for the
- * file budget). Imported by the proxy bundle — keep it free of `server-only`
- * and `next/headers`.
+ * Proxy-side session verification (BRAWUKA-1082).
+ *
+ * The proxy runs before routing on every page. The opaque
+ * `cm_auth.session_token` is verified against `auth_session` with one indexed
+ * query, refreshed at most once per day, and the verified identity is handed
+ * to the page on `x-verified-user` (BRAWUKA-644). No cookie cache: a revoked
+ * row refuses the next request.
+ *
+ * Kept free of `server-only` and `next/headers`; imported by the proxy bundle.
  */
 
 export interface SessionRefreshResult {
   response: NextResponse;
-  /** Tri-state: undefined = not verified (non-cafe route, no session cookie,
-   * or getUser threw — the page retries its own getUser); null = verified
-   * anonymous; SessionUser = verified identity handed to the page. */
+  /** Tri-state: undefined = not verified (no session cookie); null = verified
+   * anonymous (presented cookie is dead); SessionUser = verified identity. */
   verifiedUser: SessionUser | null | undefined;
   sessionRefreshed: boolean;
+  hasSession: boolean;
 }
 
-/**
- * Refresh the Supabase session on the single client that owns setAll, then —
- * when `verify` — verify the user and hand the verified identity to the page
- * on x-verified-user (BRAWUKA-644). `verify` is true for cafe GET/HEAD (the
- * gone-cafe visibility probe) and for every page the closed-beta gate owns
- * (BRAWUKA-970): both need the verified address/identity before rendering, and
- * one getUser() per such page view is the same cost the cafe page already
- * paid. Every other public page still runs zero validation calls.
- */
+function matchSessionCookie(req: NextRequest): { name: string; value: string } | null {
+  for (const name of sessionCookieNames()) {
+    const cookie = req.cookies.get(name);
+    if (cookie?.value) return { name, value: cookie.value };
+  }
+  return null;
+}
+
+function clearCookie(response: NextResponse, name: string): void {
+  const secure = name.startsWith("__Secure-") || (name === VIEWER_COOKIE && usesSecureCookies());
+  response.cookies.set(name, "", {
+    path: "/",
+    maxAge: 0,
+    httpOnly: name !== VIEWER_COOKIE,
+    sameSite: "lax",
+    secure,
+  });
+}
+
+/** Clear every session and viewer cookie a request may carry. */
+export function clearAuthCookies(req: NextRequest, response: NextResponse): void {
+  for (const name of new Set([...sessionCookieNames(), VIEWER_COOKIE])) {
+    if (req.cookies.has(name)) clearCookie(response, name);
+  }
+}
+
+function withCarriedCookies(req: NextRequest, response: NextResponse): NextResponse {
+  const next = NextResponse.next({ request: req });
+  for (const cookie of response.cookies.getAll()) next.cookies.set(cookie);
+  return next;
+}
+
 export async function refreshSessionAndVerify(
   req: NextRequest,
   response: NextResponse,
-  url: string,
-  publishableKey: string,
   verify: boolean,
 ): Promise<SessionRefreshResult> {
-  let verifiedUser: SessionUser | null | undefined;
-  let sessionRefreshed = false;
+  const cookie = matchSessionCookie(req);
+  if (!cookie) {
+    if (req.cookies.has(VIEWER_COOKIE)) clearCookie(response, VIEWER_COOKIE);
+    return { response, verifiedUser: undefined, sessionRefreshed: false, hasSession: false };
+  }
 
-  // Session refresh runs FIRST, on the single client that owns setAll.
-  // A second client calling getUser() here would refresh an expired session
-  // and silently drop the rotated refresh token (no setAll → ssr discards
-  // the write); this client's later getSession() then fails on the consumed
-  // token and emits session-removal cookies — a forced logout. getSession()
-  // only decodes the local session without validating the JWT, so the user
-  // stays unverified until getUser() runs below.
-  const supabase = createServerClient(url, publishableKey, {
-    cookies: {
-      getAll() {
-        return req.cookies.getAll();
-      },
-      setAll(cookiesToSet) {
-        // Forward refreshed cookies onto the request so route handlers see
-        // the latest session, then mirror them (with serialize options)
-        // onto the outgoing response.
-        if (cookiesToSet.length > 0) sessionRefreshed = true;
-        for (const { name, value } of cookiesToSet) {
-          req.cookies.set(name, value);
-        }
-
-        response = NextResponse.next({ request: req });
-        for (const { name, value, options } of cookiesToSet) {
-          response.cookies.set(name, value, options);
-        }
-      },
-    },
-  });
-
-  // `getSession()` refreshes only when the access token is expired, and
-  // does not force a network validation on every request like `getUser()`
-  // does. If Supabase is unreachable, fall through so public routes and
-  // the offline page do not 500.
+  let session = null;
   try {
-    await supabase.auth.getSession();
-  } catch (e) {
-    logError({ route: "proxy session refresh", request: req, error: e });
+    session = await findLiveSession(sessionTokenFromCookieValue(cookie.value));
+  } catch (error) {
+    // Database blips must not 500 public pages: keep the cookies, treat the
+    // request as unverified, and let the page's own session read retry.
+    logError({ route: "proxy session lookup", request: req, error });
+    return { response, verifiedUser: undefined, sessionRefreshed: false, hasSession: true };
   }
 
-  // Verify the user on the SAME client (it owns setAll, so a refresh here
-  // is persisted). getSession() above only decodes the session without
-  // validating the JWT — forwarding its unverified user id would let a
-  // self-signed sb-*-auth-token cookie impersonate any user on the cafe
-  // page (BRAWUKA-315). Scoped to `verify` (cafe GET/HEAD and beta-gated
-  // pages) so the cost matches the baseline: one getUser() per such page
-  // view, none on any other public page.
-  //
-  // BRAWUKA-644: the verified result is forwarded to the page on
-  // x-verified-user — the page's loadMapSession() reuses it instead of
-  // running a second getUser() network validation for the same request.
-  if (verify) {
-    try {
-      const { data } = await supabase.auth.getUser();
-      verifiedUser = data.user;
-    } catch {
-      // Benign: leave verifiedUser undefined — no header is written, so
-      // the page's own getUser() retries and renders the final auth surface.
+  if (!session) {
+    clearAuthCookies(req, response);
+    return { response, verifiedUser: null, sessionRefreshed: false, hasSession: false };
+  }
+
+  let next = response;
+  let sessionRefreshed = false;
+  const secure = usesSecureCookies();
+
+  try {
+    const expiresAt = await refreshSessionIfDue(session);
+    if (expiresAt) {
+      next = withCarriedCookies(req, next);
+      next.cookies.set(cookie.name, cookie.value, {
+        path: "/",
+        maxAge: Math.max(60, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
+        httpOnly: true,
+        sameSite: "lax",
+        secure,
+      });
+      sessionRefreshed = true;
     }
+  } catch (error) {
+    logError({ route: "proxy session refresh", request: req, error });
   }
 
-  // Hand the verified identity to the page (BRAWUKA-644).
+  // Cache ownership tag (BRAWUKA-573): the session cookie is HttpOnly, so
+  // this non-secret host-only cookie is the browser's only way to know which
+  // viewer owns IndexedDB. It is not an authority: every data read still
+  // verifies the session server-side.
+  if (req.cookies.get(VIEWER_COOKIE)?.value !== session.userId) {
+    next = withCarriedCookies(req, next);
+    next.cookies.set(VIEWER_COOKIE, session.userId, {
+      path: "/",
+      maxAge: AUTH_SESSION_EXPIRES_IN_SECONDS,
+      httpOnly: false,
+      sameSite: "lax",
+      secure,
+    });
+  }
+
+  const verifiedUser: SessionUser | null | undefined = verify
+    ? toSessionUser({
+        id: session.userId,
+        email: session.email,
+        name: session.name,
+        image: session.image,
+      })
+    : undefined;
+
   if (verifiedUser !== undefined) {
-    response = forwardVerifiedUser(req, response, verifiedUser);
+    if (!trySetVerifiedUserHeader(req.headers, verifiedUser)) {
+      logError({ route: "proxy verified-user encode", error: "oversized identity" });
+    }
+    next = withCarriedCookies(req, next);
   }
 
-  return { response, verifiedUser, sessionRefreshed };
-}
-
-/**
- * Stamp x-verified-user onto the request and rebuild the pass-through
- * response so Next.js forwards it upstream. The header must land on the
- * request BEFORE the response that forwards it is built — a refresh in
- * setAll already replaced `response`, so the rotated cookies are carried
- * over explicitly (same rule as the gone-cafe rewrite in proxy.ts).
- *
- * BRAWUKA-723: the set never throws — an oversized identity skips the
- * header (logged, cookies still forwarded) and the page falls back to its
- * own getUser() instead of 500ing before render.
- */
-function forwardVerifiedUser(
-  req: NextRequest,
-  response: NextResponse,
-  user: SessionUser | null,
-): NextResponse {
-  if (!trySetVerifiedUserHeader(req.headers, user)) {
-    logError({ route: "proxy verified-user encode", error: "oversized identity" });
-  }
-  const forwarded = NextResponse.next({ request: req });
-  for (const c of response.cookies.getAll()) {
-    forwarded.cookies.set(c);
-  }
-  return forwarded;
+  return { response: next, verifiedUser, sessionRefreshed, hasSession: true };
 }

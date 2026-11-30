@@ -5,8 +5,9 @@
 # Lifecycle:    docs/devops/LIFECYCLE.md
 #
 # Runs in-repo post-deployment verification without third-party SaaS dependencies.
-# Verifies 11 operational contracts:
+# Verifies 12 operational contracts:
 #   1. Healthcheck probe (/api/health -> {"ok":true})
+#   1b. Auth service routing (/api/auth/ok -> {"ok":true})
 #   2. HTML root page render (/ -> title CafeMood)
 #   3. PostGIS database spatial query (/api/cafes?lat=1.3521&lng=103.8198&radius_km=5)
 #   4. Cafe detail aggregate (/api/cafes/[id] from the list result, BRAWUKA-688)
@@ -187,6 +188,12 @@ assert_test() {
 # 1. Healthcheck probe & version marker
 assert_test "Healthcheck endpoint (/api/health)" \
   "curl -fsS -m ${TIMEOUT} ${CF_HEADER_ARGS} -A \"${SMOKE_UA}\" '${BASE_URL}/api/health' | grep '\"ok\":true' && curl -fsS -m ${TIMEOUT} ${CF_HEADER_ARGS} -A \"${SMOKE_UA}\" '${BASE_URL}/api/health' | grep '\"version\":'"
+
+# 1b. Auth service routing (BRAWUKA-1082): Traefik must send /api/auth/* to
+# the standalone auth container, not the Next.js app. Better Auth's own `ok`
+# endpoint answers without a database read.
+assert_test "Auth service route (/api/auth/ok)" \
+  "curl -fsS -m ${TIMEOUT} ${CF_HEADER_ARGS} -A \"${SMOKE_UA}\" '${BASE_URL}/api/auth/ok' | grep '\"ok\":true'"
 
 # 2. HTTP root render
 # grep WITHOUT -q: the root HTML is ~64 KB, and `grep -q` exits on first

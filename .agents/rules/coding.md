@@ -6,7 +6,7 @@ remain in `docs/specs/`; this file owns coding procedure and style only.
 ## Stack boundaries
 
 - Active application code is in `web/` (Next.js 16, HeroUI v3, Tailwind v4,
-  next-intl, Postgres, Supabase Auth).
+  next-intl, Postgres, standalone Better Auth).
 - `poi-service/` and `image-service/` are Cloudflare Workers.
 - Do not introduce Shadcn, Radix, or Material. Follow
   `docs/specs/0002-design-system.md`.

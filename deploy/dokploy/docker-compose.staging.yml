@@ -3,12 +3,16 @@
 #
 # Isolated Staging Stack (BRAWUKA-241; decision 34a / BRAWUKA-240 D1b):
 #   - web-staging: Next.js standalone container on internal port 3000
+#   - auth-staging: standalone Better Auth container on internal port 3001
+#     (BRAWUKA-1082, ADR-0011). Traefik routes `Host(<site>)` +
+#     `PathPrefix('/api/auth')` here; the web container also reaches it as
+#     AUTH_SERVICE_URL for server actions.
 #   - Database: the staging Dokploy Postgres service (PostGIS 16; ADR-0010,
 #     BRAWUKA-507), external to this compose file. Reached over DATABASE_URL /
 #     DIRECT_URL on the internal network at :5432 with explicit sslmode=disable.
-#     Supabase keeps Auth only; no Supabase database is used. Staging and
-#     production stacks share no database.
-#   - Ingress: Web container connects to external traefik-net for Traefik routing
+#     Auth tables live in that same database. Staging and production stacks
+#     share no database.
+#   - Ingress: both app containers connect to external traefik-net.
 #
 # Deployment Mode Note:
 #   - Plain Docker Compose (Dokploy default): deploys via `docker compose up -d`.
@@ -45,6 +49,7 @@ services:
       PORT: 3000
       HOSTNAME: 0.0.0.0
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in shell environment, via docker compose --env-file .env.staging, or Dokploy environment}
+      AUTH_SERVICE_URL: http://auth-staging:3001
       # OpenTelemetry → Grafana Cloud Tempo (BRAWUKA-606). Non-secret, so it is
       # pinned here instead of left to a Dokploy env paste. The credential
       # (`OTEL_EXPORTER_OTLP_HEADERS`) stays in .env.staging.
@@ -92,6 +97,49 @@ services:
         reservations:
           cpus: "0.25"
           memory: 256M
+  auth-staging:
+    # Pinned release digest (BRAWUKA-1083 Option A): CI builds this image from
+    # auth-service/Dockerfile and both environments deploy the same digest.
+    image: ${AUTH_IMAGE:?AUTH_IMAGE must be the reviewed auth-service digest}
+    container_name: coffeemode-auth-staging
+    restart: unless-stopped
+    env_file:
+      - .env.auth.staging
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      HOST: 0.0.0.0
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in shell environment, via docker compose --env-file .env.staging, or Dokploy environment}
+    networks:
+      - coffeemode-staging-network
+      - traefik-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3001/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    labels:
+      - "traefik.enable=true"
+      # Path-scoped router: longer rule + explicit priority beats the host
+      # router, so /api/auth never reaches the Next.js container.
+      - "traefik.http.routers.coffeemode-auth-staging.rule=Host(`${STAGING_DOMAIN:-staging.cafemood.app}`) && PathPrefix(`/api/auth`)"
+      - "traefik.http.routers.coffeemode-auth-staging.entrypoints=websecure"
+      - "traefik.http.routers.coffeemode-auth-staging.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.coffeemode-auth-staging.priority=100"
+      - "traefik.http.routers.coffeemode-auth-staging.service=coffeemode-auth-staging-svc"
+      - "traefik.http.services.coffeemode-auth-staging-svc.loadbalancer.server.port=3001"
+      - "traefik.http.services.coffeemode-auth-staging-svc.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.coffeemode-auth-staging-svc.loadbalancer.healthcheck.interval=10s"
+      - "traefik.http.services.coffeemode-auth-staging-svc.loadbalancer.healthcheck.timeout=3s"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+        reservations:
+          cpus: "0.10"
+          memory: 64M
   cloudflared-staging:
     image: cloudflare/cloudflared:2026.9.1
     container_name: coffeemode-cloudflared-staging

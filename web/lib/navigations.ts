@@ -9,7 +9,7 @@ import { apiFetch } from "@/lib/http";
  * Fire-and-forget by design: a failed record must never block or annotate
  * the user's navigation — the funnel tolerates a lost row, the user does
  * not tolerate a broken Navigate button. Anonymous sessions 401 until
- * Supabase anonymous sign-in lands; that is the DG76 contract, not a bug.
+ * A pre-login visitor lands; that is the DG76 contract, not a bug.
  */
 export function recordNavigationTap(cafeId: string): void {
   void apiFetch("/api/navigations", {

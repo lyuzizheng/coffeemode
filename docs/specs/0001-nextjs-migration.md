@@ -70,7 +70,7 @@ cafemood/  (repo directory `coffeemode/` keeps its pre-rename name; see ADR inde
       layout/               # Header, FAB, onboarding
       ui/                   # HeroUI overrides / custom primitives
     lib/
-      auth/                 # Supabase SSR client + OAuth server actions (server + browser clients as added)
+      auth/                 # Auth-service client + session verification + OAuth server actions
       db/                   # Postgres query helpers (server-side only)
       images/               # Image-service client + sharp processor
       places/               # Server-only POI cache service client (proxies POI Worker; never calls Google directly)
@@ -78,7 +78,7 @@ cafemood/  (repo directory `coffeemode/` keeps its pre-rename name; see ADR inde
       stats/                # Incremental work_stats aggregation
     hooks/                  # TanStack Query hooks, geolocation
     types/                  # Shared TypeScript types
-    proxy.ts                # Supabase session refresh (Next.js 16 middleware convention)
+    proxy.ts                # Better Auth session verification/refresh (Next.js 16 proxy convention)
     app/globals.css         # Tailwind v4 + HeroUI plugin + tokens
     next.config.ts
     tsconfig.json
@@ -92,28 +92,31 @@ cafemood/  (repo directory `coffeemode/` keeps its pre-rename name; see ADR inde
 ### Data layer — split responsibilities
 
 ```text
-Supabase           → AUTH (Apple + Google OAuth, sessions) + main Postgres/PostGIS
-                     (owner decision 2026-08-28, 0004 decision 34a; free tier first,
-                     upgrade triggers in 0004 Post-MVP)
+Superseded 2026-11-30 by ADR-0011 / BRAWUKA-1082: the hosted Supabase project
+is retired. Auth runs in a standalone Better Auth container; application data
+and `auth_*` rows live in the environment's own Dokploy Postgres.
+
+auth-service       → Google OAuth + auth_user/auth_session/auth_account/auth_verification
+web (Next.js)      → product API + SSR; verifies the shared session row
 Cloudflare Workers → poi-service (D1 + KV) + image-service (R2) microservices
-VPS                → Next.js app only (no database)
-Local dev/CI       → same postgis/postgis:16-3.4 image (docker-compose locally, pinned service container in CI) — unchanged
+VPS                → Next.js, auth, and PostGIS containers
+Local dev/CI       → same postgis/postgis:16-3.4 image (docker-compose locally, pinned service container in CI)
 ```
 
-Per-environment backends (local / staging / prod Supabase refs, connection
-modes, storage, Workers, domains) and secret ownership are canonical in spec
-0010; this section owns the data-layer split itself.
+Per-environment backends, image digests, connection modes, storage, Workers,
+domains, and secret ownership are canonical in spec 0010; this section owns
+the data-layer split itself.
 
-- The client never talks to Postgres. All data access goes through Next.js route handlers (server-side), which verify the Supabase session first.
-- Product-table data stays server-mediated: route handlers use the pooled Postgres connection, and the tables must NOT be reachable through Supabase's Data API (PostgREST/GraphQL) with the browser anon key — new projects no longer auto-expose new tables, and default grants to `anon`/`authenticated` are revoked at provisioning as a belt-and-suspenders step (`docs/agent/pending-user-actions.md` §2). The anon key is used only for auth flows.
-- Postgres connection: standard `pg` Pool (server-side only), fail-closed SSL (#41). PostGIS enabled via `create extension postgis` (Supabase catalog). Pick the Supabase region closest to the VPS — route handlers run multi-round-trip transactions, so RTT multiplies.
+- The client never talks to Postgres. All data access goes through Next.js route handlers (server-side), which verify the shared `auth_session` row first.
+- Auth secrets (signing secret, Google client secret) stay in the auth container; the web container never receives them.
+- Postgres connection: standard `pg` Pool (server-side only), fail-closed SSL (#41). PostGIS enabled via `create extension postgis`. Route handlers run multi-round-trip transactions, so keep the database on the same host.
 
-#### Tables (7 total: 6 product + 1 infra — deliberately minimal; applied via migrations 0001–0030)
+#### Tables (7 product/infra tables + 4 auth tables — deliberately minimal; applied via migrations 0001–0035)
 
 ```sql
--- 1. profiles: app-side user record, keyed by Supabase auth user id
+-- 1. profiles: app-side user record, keyed by the auth user id
 create table profiles (
-  id            uuid primary key,        -- = Supabase auth.users.id
+  id            uuid primary key,        -- = auth_user.id (same UUID as the pre-cutover Supabase user)
   display_name  text not null,
   avatar_url    text,
   current_city  text default 'singapore',
@@ -243,7 +246,7 @@ Delete guard (Q1): otherLiveCheckins = count(*) from checkins where cafe_id=$1 a
 Visibility (Q1-alt, DG147): cafes.visibility text default 'public' check (visibility in ('public','private')). No PG enum (future extensible). Default public. PATCH /api/cafes/[id]/visibility toggles it (owner only, cafes-write, requireSameOrigin). Read filter: public lists/search/nearby/sitemap include only visibility='public' and deleted_at is null; private is owner-visible only, non-owner GET [id] → 404. work_stats not frozen (DG146 architect裁定) — aggregation ignores deleted checkins only.
 
 Deletion branching (owner 2026-09-02):
-  - otherLiveCheckins >=1: DELETE without {confirm:true} → 403 {code: cafe_has_other_checkins, n=otherLiveCheckins} with zero side effects. With {confirm:true} → in FOR UPDATE transaction (withTransaction, postgres.ts:115): soft-delete all of the caller's live checkins on that cafe (deleted_at=now(), work_stats recompute, gallery filter via source), and if cafes.created_by == caller then UPDATE cafes SET created_by = $SERVICE_ACCOUNT_ID (env UUID, profiles seeded ON CONFLICT DO NOTHING). Cafe shell stays. profiles.id has no FK to auth.users (0001_init.sql:8 verified) so no real login needed; later Supabase service account + admin site will own it.
+  - otherLiveCheckins >=1: DELETE without {confirm:true} → 403 {code: cafe_has_other_checkins, n=otherLiveCheckins} with zero side effects. With {confirm:true} → in FOR UPDATE transaction (withTransaction, postgres.ts:115): soft-delete all of the caller's live checkins on that cafe (deleted_at=now(), work_stats recompute, gallery filter via source), and if cafes.created_by == caller then UPDATE cafes SET created_by = $SERVICE_ACCOUNT_ID (env UUID, profiles seeded ON CONFLICT DO NOTHING). Cafe shell stays. profiles.id has no FK to `auth_user` (0001_init.sql:8 verified) so no real login needed; the service account and admin site own it.
   - otherLiveCheckins ==0 (only caller's checkin): DELETE → same transaction soft-deletes all of the caller's live checkins on that cafe, leaves orphan shell cafe with n=0. Shell remains publicly visible (Q2 A) but sitemap excluded and detail robots meta noindex (via Next `metadata.robots`) (thin content). No ranking demotion in MVP. Same POI re-create still 409 because shell occupies the partial unique indexes (google_place_id/apple_poi_id where deleted_at is null).
   - created_by IS NULL rows: reads fallback to service account in toPublicCafeDetail / list DTOs (Q4 ok). No write-time NOT NULL migration in this slice.
 
@@ -360,75 +363,46 @@ A user checking in 20 times must not outweigh 20 different users. Design:
    (drift correction; cheap at MVP scale, local resources free).
 ```
 
-### Auth — Supabase
+### Auth — standalone Better Auth
 
 ```text
-Providers: Apple OAuth + Google OAuth (no email/password — no email infra)
-Sessions: Supabase SSR cookies (@supabase/ssr)
-OAuth redirectTo validation (web/app/auth/actions.ts):
-  - Resolve candidates in this order:
-      1. `Origin` request header if present and allowed.
-      2. `x-forwarded-proto` + `Host` (or first entry of `x-forwarded-host`) request headers if the `Origin` header is absent and they form an allowed origin.
-      3. `NEXT_PUBLIC_SITE_URL` (always allowed if configured).
-  - Accept only exact canonical `host` values in the allowlist (with non-default port):
-      * host of NEXT_PUBLIC_SITE_URL (always allowed, used as fallback)
-      * comma-separated entries in NEXT_PUBLIC_ALLOWED_HOSTS
-        (supports host[:port], https://host, or //host)
-      * localhost / 127.0.0.1 / [::1] (any port) when no allowlist is configured
-  - Only http: and https: schemes are accepted.
-  - If the request origin is disallowed, fall back to NEXT_PUBLIC_SITE_URL.
-Server-side redirect origin (web/lib/security/origin.ts getRedirectOrigin /
-redirectToPath, BRAWUKA-558) — used by /auth/callback and the proxy's legacy
-/?cafe= redirect; `request.url`'s origin is never trusted (behind a proxy it
-is the internal listener, e.g. http://0.0.0.0:3000):
-  - `x-forwarded-proto` + `Host` when the host is allowlisted (proto defaults
-    to the request scheme on loopback, https otherwise).
-  - `NEXT_PUBLIC_SITE_URL` otherwise; a relative `Location` when neither
-    resolves. `x-forwarded-host` is never consulted (client-injectable).
-Mutating route CSRF protection (web/lib/security/origin.ts, Issues #208, #218):
-  - Every mutating route handler (POST, PATCH, PUT, DELETE) verifies origin via requireSameOrigin(request).
-  - Checks Sec-Fetch-Site (rejects cross-site), Origin header against request host / NEXT_PUBLIC_ALLOWED_HOSTS, and falls back to Referer header if Origin is omitted.
-  - Requests with neither Origin nor Referer headers (and not marked cross-site) are permitted to maintain compatibility for non-browser / server-to-server HTTP clients.
-  - If rejected, immediately returns `403 { "error": "forbidden_origin", "message": "cross-origin request forbidden" }`.
-Proxy: web/proxy.ts refreshes the session only when a Supabase session cookie
-  is present; uses getSession() to avoid the unconditional user-validation
-  round-trip that getUser() forces on every request.
-Route handlers: verify session via supabase.auth.getUser() before any Postgres write
-Profiles row: upserted in Postgres on first login (auth callback); on failure
-  the user is signed out and redirected to /?auth=error&reason=profile_upsert
-Anonymous sessions (DG76): Supabase anonymous sign-in issues a session on
-  first visit — anonymous users get a profiles row like any user, so
-  navigation recording, the navigation→check-in prompt, and local drafts all
-  work pre-login. Upgrading to Apple/Google links the same account (no data
-  loss). Rate limits treat an anonymous session as a per-session user.
-  Privilege split: anonymous sessions cover navigation recording, the
-  prompt, drafts, and rate-limit identity only — publishing and photo
-  upload still require a provider-linked (Apple/Google) account
-  (DG39/DG59/DG66 unchanged).
-No email infra, no magic links.
-```
+Superseded 2026-11-30 by ADR-0011 / BRAWUKA-1082. The product rules below
+(Google-only provider, safe return paths, profile upsert, beta admission)
+still hold; the implementation boundary moved out of the Next.js process.
 
+Providers: Google OAuth (Apple stays disabled until its provider is configured)
+Service: standalone `auth-service/` container, one per environment
+Storage: public.auth_user / auth_session / auth_account / auth_verification
+         in the environment's own Postgres (migration 0035)
+Routing: Traefik Host(<site>) && PathPrefix('/api/auth') -> auth container;
+         browser stays on one origin; OAuth callback stays /auth/callback
+Session cookie: cm_auth.session_token (__Secure- on HTTPS), HttpOnly,
+         SameSite=Lax, host-only; 7-day absolute, refreshed once per day
+Verification: web reads the opaque token from the shared auth_session row;
+         no cookie cache, so the next request after revoke is refused
+Cache tag: cm_viewer (non-HttpOnly, user id only) scopes the IndexedDB persister
+Profile row: upserted by the auth service when a session is created; a failed
+         upsert deletes the session and lands on /auth/error
+Account deletion: DELETE /api/profile removes profiles and auth_user in one
+         transaction; auth_session/auth_account cascade
+Mutating route CSRF: unchanged (requireSameOrigin; Origin/Sec-Fetch-Site)
+```
 ### Closed beta — admission gate (BRAWUKA-970)
 
 ```text
 Owner decision 2026-10-26: invite-only beta first. No public signup, no
-email/password provider, no Apple yet. Two stores, three server-side locks (ADR-0010 §1: Supabase keeps Auth only;
-the app data — including this roster — lives in the application database):
-1. Supabase project: public sign-up OFF, Google provider ON. With sign-ups
-   closed, no OAuth flow can create an account at all; the operator
-   pre-provisions each invited address in Supabase Auth (`beta-allowlist.mjs
-   add` does it when SUPABASE_SECRET_KEY is configured, otherwise the
-   dashboard's Add user). While the gate is on, Supabase's
-   `error_code=signup_disabled` for an unprovisioned provider attempt is
-   routed to the refusal page (and audited); with `BETA_MODE=0` it stays an
-   ordinary `/?auth=error`, because `/beta` would redirect back to `/` and
-   explain nothing. No SQL hook is installed and none may be: the Auth
-   database is not the application database.
+email/password provider, no Apple yet. One database, three server-side locks
+(ADR-0011: auth and app rows share the environment Postgres):
+1. Auth service: `beta_allowlist` is read before user creation, account
+   linking, returning OAuth sign-in, and session creation. An uninvited
+   address is refused before any auth row exists; a revoked address cannot
+   create a new session. `beta-allowlist.mjs add` writes the invitation only —
+   the first Google sign-in creates the account.
 2. Page gate (lib/beta/page-gate.ts via web/proxy.ts): while the gate is on,
    every GET/HEAD page outside beta.publicPaths is REWRITTEN to /beta —
    rewrite, never redirect, because a redirect would drop a magic link's
    #access_token fragment. A verified but unlisted or revoked session is
-   rewritten to /beta?denied=1 AND its Supabase session cookies are expired on
+   rewritten to /beta?denied=1 AND its session/viewer cookies are expired on
    that response (automatic sign-out, no button); a refused session that opens
    /beta directly is signed out the same way.
 3. API gate (lib/api/guard.ts): every apiRoute asks for admission before the
@@ -436,17 +410,16 @@ the app data — including this roster — lives in the application database):
    beta_not_allowed, and that 403 expires the session cookies like the page
    gate does — an API-first request from a revoked session must not keep the
    browser signed in. Exempt: /api/health, /api/heartbeat, /api/config, and
-   /api/auth/session (the sign-in tail itself).
+   /api/auth/* (owned by the auth service).
 Gate flag: appConfig.beta.enabled is the product state and ships true;
 BETA_MODE overrides one deployment (1/on/true/yes or 0/off/false/no — any
 other value throws at the first request instead of guessing). Public paths
 (web/config/app.yaml): /beta, /about, /privacy, /terms, /robots.txt,
-/sitemap.xml, /~offline, /auth/callback.
-Session tail (lib/auth/sign-in-completion.ts): admission runs before the
-profile upsert. Refused → signOut(), no profiles row, redirect to
-/beta?denied=1 — for both the OAuth code and the magic-link token_hash paths;
-the hash-session bridge turns POST /api/auth/session 403 beta_not_allowed into
-the same destination. An allowed identity proceeds exactly as before.
+/sitemap.xml, /~offline, /auth/callback, /auth/error.
+Session tail (auth service `session.create.before/after`): admission runs
+before session creation and the profile upsert. Refused → no session, redirect
+to /auth/error?error=beta_not_allowed; the web route maps that to
+/beta?denied=1. A failed profile upsert deletes the new session.
 Allowlist: beta_allowlist(email text primary key, note, created_at,
 revoked_at). `email` must be lower case and match a minimal address shape
 (CHECK constraints); one live index. Nothing is cached in the app: every
@@ -454,10 +427,10 @@ request re-reads the row, so a revoke refuses the next page request and the
 next API call (BRAWUKA-972 criterion 1). Operated with
 web/scripts/beta-allowlist.mjs (add / list / remove); addresses are never
 stored in this repository — the row's `note` is the tester roster. `add`
-writes the roster row first and then provisions the Supabase Auth account
-(idempotent; `--no-provision` skips it, and a missing secret key prints the
-dashboard step). Provisioning is a precondition for signing in, never a grant:
-the app admits only addresses present and live in `beta_allowlist`.
+writes the invitation; the first Google sign-in creates the account.  `remove`
+retires the row and deletes that address's live sessions in one transaction.
+The roster is a precondition for signing in, never a grant: the app and the
+auth service admit only addresses present and live in `beta_allowlist`.
 Edge cache: while the gate is on, the generated ruleset
 (deploy/dokploy/cloudflare-cache-rules.json) carries one `/cafes/*` bypass and
 no cache-eligible rule — a cached shell would be a cached bypass of the page
@@ -583,7 +556,7 @@ Next.js integration: /api/places/* route handlers call the POI service
 
 ```text
 Upload flow:
-  1. Client → Next.js /api/images/upload (Supabase session)
+  1. Client → Next.js /api/images/upload (auth session)
        Body: { size: number }  // REQUIRED, positive integer, <= MAX_UPLOAD_BYTES
   2. Next.js → image-service Worker /v1/images/upload (service token)
        Body: { size: number }  // REQUIRED, positive integer, <= MAX_UPLOAD_BYTES
@@ -600,7 +573,7 @@ intents on the creation/check-in write paths, and card covers derive from
 `gallery->0->>'card'`. The worker endpoint below stays LIVE: the `photo_ids`
 flow still calls `POST {image-service}/v1/images/complete` per image, with
 targetType="provision" pre-target and the real target on attach):
-  1. (retired) Client → Next.js /api/images/complete (Supabase session + target id + optional `isCover` flag)
+  1. (retired) Client → Next.js /api/images/complete (auth session + target id + optional `isCover` flag)
   2. Next.js → image-service Worker /v1/images/complete (service token)
   3. Worker verifies the stage's source object exists and returns:
        - presigned GET URL for the stage's source bytes: staging/{uuid}.webp
@@ -631,7 +604,7 @@ Photos on the creation/check-in write paths (issue #86):
   - Cap: 6 photos per check-in (DG68; amends the earlier 10).
 
 Auth:
-  - Browser: Supabase session cookie
+  - Browser: `cm_auth.session_token` session cookie
   - Next.js ↔ image-service: shared IMAGE_SERVICE_TOKEN (server-side only)
   - image-service ↔ R2: R2 S3 API credentials (Worker secret)
 
@@ -832,7 +805,7 @@ Primary: VPS (user's own server, public IP)
   - Docker container (next build --output standalone)
   - PM2 or container restart policy
   - Cloudflare CDN proxy (SSL, DDoS, caching)
-  - Nightly work_stats recompute via Dokploy VPS cron (#146, BRAWUKA-475; doubles as the Supabase free-tier keep-alive, 34a)
+  - Nightly work_stats recompute via Dokploy VPS cron (#146, BRAWUKA-475)
 Fallback: @opennextjs/cloudflare (Workers, Node.js runtime) — post-MVP
 Images: Cloudflare R2 + CDN custom domain
 Domain: cafemood.app (or TBD)
@@ -841,11 +814,11 @@ Domain: cafemood.app (or TBD)
 ### Environment config
 
 ```text
-NEXT_PUBLIC_SUPABASE_URL             -> Supabase project URL (auth, Next.js + browser)
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY -> publishable key, sb_publishable_… (auth only, Next.js + browser; legacy NEXT_PUBLIC_SUPABASE_ANON_KEY accepted during migration, spec 0010 §3)
+AUTH_SERVICE_URL                     -> internal standalone auth-service URL (Next.js server-only)
+BETTER_AUTH_URL                      -> canonical public origin the auth container issues cookies for
 NEXT_PUBLIC_SITE_URL                 -> canonical public origin (no trailing slash); used as safe OAuth redirectTo
 NEXT_PUBLIC_ALLOWED_HOSTS            -> optional comma-separated allowlist for additional OAuth redirectTo hosts
-DATABASE_URL                         -> Supabase Postgres pooled connection string (Next.js server-only, sslmode=require); migrations use the session/direct connection (decision 34a)
+DATABASE_URL                         -> environment Postgres connection string (Next.js server-only, fail-closed sslmode); migrations run over the same URL
 GOOGLE_PLACES_API_KEY                -> POI Worker only (never in Next.js)
 POI_SERVICE_URL                      -> POI Worker URL (workers.dev now, custom domain later)
 POI_SERVICE_TOKEN                    -> shared secret, Next.js → POI Worker
@@ -860,7 +833,7 @@ NEXT_PUBLIC_R2_PUBLIC_URL            -> Next.js, optional drift guard; host must
 APPLE_MAPKIT_TEAM_ID                 -> Apple Developer team
 APPLE_MAPKIT_KEY_ID                  -> MapKit JS key
 APPLE_MAPKIT_PRIVATE_KEY             -> .p8 private key (server-side)
-SERVICE_ACCOUNT_ID                   -> fixed UUID 00000000-0000-4000-a000-000000000001 for orphaned cafes whose owner left (DG146); stored in env (not typed config), seeded as profiles row via INSERT ... ON CONFLICT DO NOTHING; later Supabase service account + admin site will own it
+SERVICE_ACCOUNT_ID                   -> fixed UUID 00000000-0000-4000-a000-000000000001 for orphaned cafes whose owner left (DG146); stored in env (not typed config), seeded as profiles row via INSERT ... ON CONFLICT DO NOTHING; the service account and admin site own it
 ```
 
 ## Product capabilities
@@ -1227,9 +1200,9 @@ OG meta: cafe cover as og:image on /cafes/[id] (flat fallback card when no
 ```text
 1. Initialize Next.js app in web/
 2. Tailwind v4 + HeroUI v3 + theme tokens + next-intl (en/zh)
-3. Supabase auth clients + Postgres db helpers
+3. Auth-service client + session verification + Postgres db helpers
 4. web/proxy.ts for session refresh
-5. Apple + Google OAuth login flow, profiles upsert
+5. Google OAuth login flow through the standalone auth service, profile upsert
 6. Root layout, theme provider (next-themes), HeroUI <Toast.Provider>
 7. Verify: dev server, build, auth round-trip
 ```
@@ -1406,14 +1379,14 @@ Specs name the parameter and its default; the YAML owns the live value.
 ```text
 - MapKit JS requires window — client component + next/script CDN load
 - MapKit token JWT must be server-generated (private key never exposed)
-- Supabase SSR cookies: `web/proxy.ts` refreshes the session only when a Supabase session cookie is present; route handlers verify the session via `getUser()` before any Postgres write
+- Better Auth session cookie: `web/proxy.ts` verifies `cm_auth.session_token` against the shared `auth_session` row and extends it at most once per day; route handlers verify the session before any Postgres write
 - Postgres credentials server-side only; client NEVER queries Postgres directly
-- Every /api write verifies Supabase session before touching Postgres
+- Every /api write verifies the auth session before touching Postgres
 - R2 S3 credentials live only in the image-service Worker; Next.js uses presigned URLs; credentials never reach the browser
 - image-service token: server-side only; never exposed to browser
 - sharp is a native addon — must be in Docker image (node:slim + libvips)
 - Google Places session tokens: single-use, 3-minute window
-- PostGIS: create extension postgis on the Supabase project (one-time, SQL editor)
+- PostGIS: create extension postgis on the environment Postgres (once per database)
 - Apple OAuth: requires services ID + return URL config; redirect flow on mobile
 - work_stats concurrent writes: single-row UPDATE acceptable at MVP scale;
   nightly recompute corrects any drift
@@ -1434,7 +1407,7 @@ Specs name the parameter and its default; the YAML owns the live value.
 ```text
 - next dev starts without errors
 - next build completes with zero TypeScript errors
-- Apple + Google OAuth login works end-to-end
+- Google OAuth login works end-to-end
 - Map renders with cafe markers from Postgres
 - Dark mode toggles map + UI simultaneously
 - Discovery: mobile peek → half → full and desktop sidebar/detail column share
@@ -1457,7 +1430,7 @@ Specs name the parameter and its default; the YAML owns the live value.
 - Check-in like toggle updates likes_count and the Helpful feed signal
 - Soft-deleted check-in hides its photos from cafes.gallery
 - Navigation → ClassPass-style prompt on next visit
-- Session-refresh proxy refreshes Supabase tokens only when a Supabase session cookie is present
+- Session verifier refreshes the shared session row at most once per day when a session cookie is present
 - Nearby search capped at 10 km; city search supports nomad filters (wifi/outlets/seats/temp/coffee/overall/max_stay/open_now)
 - Image upload enforces 10 MB cap
 - All UI copy goes through next-intl (en + zh)

@@ -19,7 +19,7 @@ function configCacheControl(): string {
  *
  * Manifesto principle 3: banners are operational notices only (maintenance,
  * outage, feature, editorial) — no promos, no upsells, no induced sharing.
- * Each read touches the DB, so normal traffic doubles as Supabase keepalive.
+ * Each read touches the DB, so normal traffic exercises the pool.
  */
 export const GET = apiRoute(
   { bucket: "runtime-config", route: "GET /api/config", ipOnly: true, user: null, silent: true, betaExempt: true },

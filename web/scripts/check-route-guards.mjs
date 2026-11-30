@@ -21,6 +21,9 @@ const MUTATING_METHODS = new Set(["POST", "PUT", "DELETE", "PATCH"]);
 // Explicitly exempted routes with documented architectural reasons (spec 0011 D5)
 const EXEMPT_ROUTES = new Set([
   "app/cafes/[id]/og-image/route.tsx", // Image bytes, not the JSON envelope
+  // Standalone auth service owns this wire contract (BRAWUKA-1082): it owns
+  // OAuth state/cookies and must not be wrapped in the product rate limiter.
+  "app/api/auth/[...all]/route.ts",
 ]);
 
 function findRouteFiles(dir, fileList = []) {

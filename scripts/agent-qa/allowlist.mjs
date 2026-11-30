@@ -2,16 +2,15 @@
  * Agent-QA URL allowlist guard (BRAWUKA-408).
  *
  * The agent browser may navigate ONLY to staging surfaces: the app, the image
- * CDN, the staging Supabase project, and the Cloudflare Access handshake
- * hosts. Anything else aborts the run — this is what keeps a confused agent
- * off production and off the open web. Production (`cafemood.app`) is
- * deliberately absent: no rule here may ever match it.
+ * CDN, and the Cloudflare Access handshake hosts. Anything else aborts the run
+ * — this is what keeps a confused agent off production and off the open web.
+ * Production (`cafemood.app`) is deliberately absent: no rule here may ever
+ * match it.
  */
 
 export const AGENT_QA_ALLOWED_HOSTS = Object.freeze([
   "staging.cafemood.app",
   "staging-images.cafemood.app",
-  "ojujmjewtbquiddswyrg.supabase.co",
   "*.cloudflareaccess.com",
 ]);
 
@@ -20,9 +19,8 @@ export const AGENT_QA_ALLOWED_HOSTS = Object.freeze([
  *
  * The `CF-Access-*` service-token pair is a network-layer identity for the
  * Cloudflare Access application in front of staging — it MUST reach only
- * these hosts. The staging Supabase project is a third-party API that is NOT
- * behind our Access application: it stays navigable via
- * `AGENT_QA_ALLOWED_HOSTS` but never receives the token pair.
+ * these hosts. Auth rows are read server-side, so no third-party API host is
+ * in the browser allowlist.
  */
 export const AGENT_QA_ACCESS_HOSTS = Object.freeze([
   "staging.cafemood.app",

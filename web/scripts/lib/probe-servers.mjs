@@ -37,17 +37,18 @@ function attachOutputCapture(child, onData) {
   child.stderr.on("data", onData);
 }
 
-function spawnMainServer({ root, port, dbUrl, supabaseUrl, supabaseAnonKey, onData }) {
+function spawnMainServer({ root, port, dbUrl, onData }) {
   const child = spawnStandaloneServer({
     cwd: root,
     port,
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       DATABASE_URL: dbUrl,
-      // T8 signs in for real: the standalone server must reach the
-      // supabase-mock (compose service, :54321) for session validation.
-      NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
-      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: supabaseAnonKey,
+      // T8 signs in for real: the standalone server verifies the opaque
+      // `cm_auth.session_token` against the same E2E database.
+      BETTER_AUTH_URL: `http://127.0.0.1:${port}`,
+      BETTER_AUTH_SECRET:
+        process.env.BETTER_AUTH_SECRET ?? "coffeemode-e2e-secret-0123456789abcdef",
       // Closed beta (BRAWUKA-970): the product ships gated (`beta.enabled`
       // in app.yaml), so this journey harness opens the gate exactly as a
       // staging operator does. The gate itself has its own proof in
@@ -75,8 +76,9 @@ function spawnDeadServer({ root, port }) {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       DATABASE_URL: DEAD_DATABASE_URL,
-      NEXT_PUBLIC_SUPABASE_URL: "",
-      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "",
+      BETTER_AUTH_URL: `http://127.0.0.1:${port}`,
+      BETTER_AUTH_SECRET:
+        process.env.BETTER_AUTH_SECRET ?? "coffeemode-e2e-secret-0123456789abcdef",
       // Same reason as the main server: a gated build would answer the dead
       // DB with the beta page instead of the render error this probe proves.
       BETA_MODE: "0",
@@ -85,7 +87,7 @@ function spawnDeadServer({ root, port }) {
   return child;
 }
 
-export function createProbeServers({ root, dbUrl, supabaseUrl, supabaseAnonKey }) {
+export function createProbeServers({ root, dbUrl }) {
   let serverProcess = null;
   let deadServerProcess = null;
   let serverOutput = "";
@@ -96,8 +98,6 @@ export function createProbeServers({ root, dbUrl, supabaseUrl, supabaseAnonKey }
       root,
       port,
       dbUrl,
-      supabaseUrl,
-      supabaseAnonKey,
       onData: (text) => {
         serverOutput += text;
       },

@@ -41,7 +41,7 @@ Three consequences for a round:
   (`web/scripts/beta-allowlist.mjs` is the CLI; `(cd web && npm run
   beta:allowlist -- <args>)` is the same entry point.) There is no roster
   write inside this harness, and none may be added: the roster lives in the
-  application database (ADR-0010 §1), not in Supabase.
+  application database (ADR-0011), not in a hosted auth project.
 - A gate-on window must close before the nightly round: flip back to `0`,
   confirm the flipped-back state on the deployment, and drop any per-run roster
   rows. Nothing serializes the two, so a forgotten flip reproduces
@@ -58,7 +58,7 @@ happen. Editing `beta.enabled` is the two-step operation, not this flag.
 
 `CF-Access-*` is a network-layer identity: it MUST reach only
 `AGENT_QA_ACCESS_HOSTS` (`allowlist.mjs`) — the Access-protected subset
-(staging app, image CDN, Access handshake hosts). The staging Supabase host
+(staging app, image CDN, Access handshake hosts). No third-party auth host
 stays in the navigation allowlist (`AGENT_QA_ALLOWED_HOSTS`) but is NOT an
 Access host, so it never receives the token pair (BRAWUKA-593). The old path —
 `Network.setExtraHTTPHeaders` via `toCdpExtraHeaders` — attaches headers to
@@ -236,7 +236,7 @@ The ego-browser Node process does NOT inherit the agent's env, so
    (`resolveAccessHeaders` throws on any missing variable — the run aborts
    before touching staging instead of probing it unauthenticated).
 3. Secrets never enter the transcript, a prompt, page content, or the client
-   bundle. The Supabase `service_role` key stays server-side
+   bundle. The database URL stays server-side
    (`scripts/agent-qa/session.mjs`) under the same rule.
 
 ## Journey registry (BRAWUKA-411)
@@ -264,7 +264,7 @@ node scripts/agent-qa/preconditions.mjs
 
 ```json
 {
-  "satisfied": ["access-token", "supabase-keys"],
+  "satisfied": ["access-token", "staging-auth-db"],
   "missing": [],
   "unverified": ["image-service-staging", "turnstile-present", "second-persona"],
   "missingVariables": {}
@@ -280,14 +280,14 @@ node scripts/agent-qa/preconditions.mjs
 
 Names are derived from `AGENT_QA_JOURNEYS`, so a precondition attached to a
 journey cannot be omitted from the report. Resolution reuses the runner's
-own resolvers (`resolveAgentQaSupabaseEnv` via `supabase-env.mjs`,
+own resolvers (`resolveAgentQaAuthEnv` via `auth-env.mjs`,
 `resolveAccessHeaders` via `access-headers.mjs`), so the new key names are
 tried first and the legacy names still work during the migration window
 (BRAWUKA-950).
 
 Why it exists: the set used to be re-judged by the agent every round from
 prompt prose. When the API keys were renamed, that prose still named the
-retired variables, so `supabase-keys` reported missing while the triple
+retired variables, so `staging-auth-db` reported missing while the triple
 resolved — seven journeys blocked with no defect behind it. A hand-built
 `satisfied` set is never acceptable input to `planRound`.
 

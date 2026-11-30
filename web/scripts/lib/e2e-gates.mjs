@@ -61,7 +61,7 @@ export const E2E_GATES = [
   },
   {
     slug: "checkin-submit",
-    label: "T8: Check-in Submit Flow (Real Session via supabase-mock)",
+    label: "T8: Check-in Submit Flow (Real Session via E2E database)",
     mobile: true,
     needsDb: true,
     run: runCheckinSubmitGate,

@@ -8,7 +8,7 @@ import { ProfileGate } from "@/components/profile/profile-gate";
 // BRAWUKA-789: the sign-in gates must render exactly the providers enabled
 // in `auth.providers` (mirrored as NEXT_PUBLIC_AUTH_PROVIDERS) — unlisted
 // providers are absent from the DOM, and the first listed provider is the
-// primary CTA. These tests pin that contract without a Supabase config.
+// primary CTA. These tests pin that contract without a live OAuth config.
 
 // App Router enables Strict Mode by default in development; all component
 // tests run under reactStrictMode: true (BRAWUKA-731).
@@ -25,7 +25,8 @@ vi.mock("next-intl", () => ({
 }));
 
 // The server action module pulls next/headers; the submit path is covered by
-// http-auth-exchange.integration.test.ts — here only the form payload matters.
+// the auth-session E2E gate and the auth-service tests — here only the form
+// payload matters.
 vi.mock("@/lib/auth/actions", () => ({
   signIn: vi.fn(),
   signOut: vi.fn(),

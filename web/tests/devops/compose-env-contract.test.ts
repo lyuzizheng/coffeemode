@@ -15,10 +15,15 @@ const REPO_ROOT = path.resolve(__dirname, "../../..");
 const DEPLOY = path.join(REPO_ROOT, "deploy/dokploy");
 const APP_ENV = path.join(DEPLOY, ".env.prod.example");
 const DB_ENV = path.join(DEPLOY, ".env.prod.db.example");
+const AUTH_ENV = path.join(DEPLOY, ".env.auth.prod.example");
+const STAGING_APP_ENV = path.join(DEPLOY, ".env.staging.example");
 const COMPOSE = path.join(DEPLOY, "docker-compose.prod.yml");
+const STAGING_COMPOSE = path.join(DEPLOY, "docker-compose.staging.yml");
 
 const BOOTSTRAP_KEYS = ["POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "APP_DB_PASSWORD"];
 const FORBIDDEN_IN_APP_ENV = [...BOOTSTRAP_KEYS, "RESTORE_URL", "STAGING_RESTORE_URL", "PROD_RESTORE_URL"];
+const AUTH_SECRET_KEYS = ["BETTER_AUTH_SECRET", "GOOGLE_CLIENT_SECRET"];
+const AUTH_SECRET_VALUES = ["auth-signing-secret-value", "google-client-secret-value"];
 
 /** Keys defined in an env file (ignores comments and blank lines). */
 function envKeys(file: string): string[] {
@@ -27,6 +32,15 @@ function envKeys(file: string): string[] {
     .split("\n")
     .filter((line) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(line))
     .map((line) => line.slice(0, line.indexOf("=")));
+}
+
+/** Unquoted value of one key in an env file. */
+function envValue(file: string, key: string): string | undefined {
+  const line = fs
+    .readFileSync(file, "utf8")
+    .split("\n")
+    .find((candidate) => candidate.startsWith(`${key}=`));
+  return line?.slice(key.length + 1);
 }
 
 /** The YAML block of one service, from its two-space key to the next one. */
@@ -57,6 +71,38 @@ const hasDocker = (() => {
   }
 })();
 
+/** Interpolation values for every `${VAR:?}` the compose file declares. */
+function interpolationEnv(): string {
+  const composeText = fs.readFileSync(COMPOSE, "utf8");
+  const names = [...composeText.matchAll(/\$\{([A-Z0-9_]+):\?/g)].map((match) => match[1]);
+  return [
+    ...[...new Set(names)].map((name) => `${name}=stub`),
+    // Recovery enabled in the operator shell: the value must not surface in
+    // the rendered web service, and neither must any bootstrap value.
+    "PROD_RESTORE_URL=postgres://operator:restore-role-secret-value@db.invalid:5432/coffeemode",
+  ].join("\n") + "\n";
+}
+
+/** Synthetic compose fixture; never real secrets. */
+function writeProdFixture(tmp: string, { authEnv = true } = {}): void {
+  fs.copyFileSync(COMPOSE, path.join(tmp, "docker-compose.prod.yml"));
+  fs.writeFileSync(
+    path.join(tmp, ".env.prod"),
+    "DATABASE_URL=postgres://app:stub@db.invalid:5432/coffeemode?sslmode=disable\nDIRECT_URL=postgres://app:stub@db.invalid:5432/coffeemode?sslmode=disable\n",
+  );
+  fs.writeFileSync(
+    path.join(tmp, ".env.prod.db"),
+    "POSTGRES_DB=coffeemode\nPOSTGRES_USER=postgres\nPOSTGRES_PASSWORD=db-bootstrap-secret-value\nAPP_DB_PASSWORD=app-db-secret-value\n",
+  );
+  if (authEnv) {
+    fs.writeFileSync(
+      path.join(tmp, ".env.auth.prod"),
+      "BETTER_AUTH_URL=https://cafemood.app\nBETTER_AUTH_SECRET=auth-signing-secret-value\nGOOGLE_CLIENT_ID=synthetic-google-client-id\nGOOGLE_CLIENT_SECRET=google-client-secret-value\n",
+    );
+  }
+  fs.writeFileSync(path.join(tmp, ".env"), interpolationEnv());
+}
+
 describe("prod compose environment contract", () => {
   it("keeps bootstrap and recovery credentials out of the app env file", () => {
     const keys = envKeys(APP_ENV);
@@ -80,29 +126,46 @@ describe("prod compose environment contract", () => {
     expect(references.length).toBe(1);
   });
 
+  it("passes .env.auth.prod to auth-prod and never to web-prod", () => {
+    expect(envFileEntries(serviceBlock("auth-prod"))).toEqual([".env.auth.prod"]);
+    expect(envFileEntries(serviceBlock("web-prod"))).toEqual([".env.prod"]);
+    const text = fs.readFileSync(COMPOSE, "utf8");
+    const references = text.match(/^\s*- \.env\.auth\.prod$/gm) ?? [];
+    expect(references.length).toBe(1);
+  });
+
+  it("keeps auth secrets in the auth-only env file, not the app env file", () => {
+    const appKeys = envKeys(APP_ENV);
+    for (const key of AUTH_SECRET_KEYS) {
+      expect(appKeys, `${key} must not be in .env.prod: that file is passed to web-prod`).not.toContain(key);
+    }
+    expect(appKeys).toContain("AUTH_SERVICE_URL");
+    const authKeys = envKeys(AUTH_ENV);
+    for (const key of ["BETTER_AUTH_URL", ...AUTH_SECRET_KEYS, "GOOGLE_CLIENT_ID"]) {
+      expect(authKeys, `${key} must be declared in .env.auth.prod`).toContain(key);
+    }
+  });
+
+  it.skipIf(!hasDocker)("fails closed when the auth env file is missing", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-compose-contract-"));
+    try {
+      writeProdFixture(tmp, { authEnv: false });
+      const result = spawnSync(
+        "docker",
+        ["compose", "-f", path.join(tmp, "docker-compose.prod.yml"), "--env-file", path.join(tmp, ".env"), "config"],
+        { encoding: "utf8" },
+      );
+      expect(result.status, "compose config must fail when .env.auth.prod is missing").not.toBe(0);
+      expect(`${result.stderr}${result.stdout}`).toMatch(/\.env\.auth\.prod[^\n]*not found/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(!hasDocker)("renders web-prod without any bootstrap or recovery key", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-compose-contract-"));
     try {
-      fs.copyFileSync(COMPOSE, path.join(tmp, "docker-compose.prod.yml"));
-      // Synthetic values: the contract is about key placement, never real secrets.
-      fs.writeFileSync(
-        path.join(tmp, ".env.prod"),
-        "DATABASE_URL=postgres://app:stub@db.invalid:5432/coffeemode?sslmode=disable\nDIRECT_URL=postgres://app:stub@db.invalid:5432/coffeemode?sslmode=disable\n",
-      );
-      fs.writeFileSync(
-        path.join(tmp, ".env.prod.db"),
-        "POSTGRES_DB=coffeemode\nPOSTGRES_USER=postgres\nPOSTGRES_PASSWORD=db-bootstrap-secret-value\nAPP_DB_PASSWORD=app-db-secret-value\n",
-      );
-      // Interpolation values for every `${VAR:?}` the compose file declares.
-      const composeText = fs.readFileSync(COMPOSE, "utf8");
-      const interpolated = [...composeText.matchAll(/\$\{([A-Z0-9_]+):\?/g)].map((match) => match[1]);
-      const interpolatedEnv = [
-        ...[...new Set(interpolated)].map((name) => `${name}=stub`),
-        // Recovery enabled in the operator shell: the value must not surface in
-        // the rendered web service, and neither must any bootstrap value.
-        "PROD_RESTORE_URL=postgres://operator:restore-role-secret-value@db.invalid:5432/coffeemode",
-      ].join("\n");
-      fs.writeFileSync(path.join(tmp, ".env"), `${interpolatedEnv}\n`);
+      writeProdFixture(tmp);
 
       const rendered = execFileSync(
         "docker",
@@ -114,19 +177,67 @@ describe("prod compose environment contract", () => {
       };
       const web = config.services["web-prod"]?.environment ?? {};
       const db = config.services["db-prod"]?.environment ?? {};
+      const auth = config.services["auth-prod"]?.environment ?? {};
       for (const key of FORBIDDEN_IN_APP_ENV) {
         expect(Object.keys(web), `${key} reached web-prod`).not.toContain(key);
       }
+      for (const key of AUTH_SECRET_KEYS) {
+        expect(Object.keys(web), `${key} reached web-prod`).not.toContain(key);
+      }
+      // Only the internal service URL is shared with the web process.
+      expect(
+        Object.keys(web).filter((key) => key.startsWith("AUTH_") || key.startsWith("BETTER_AUTH") || key.startsWith("GOOGLE_")),
+      ).toEqual(["AUTH_SERVICE_URL"]);
+      expect(web.AUTH_SERVICE_URL).toBe("http://auth-prod:3001");
+      // The auth container is the only consumer of its two secrets.
+      expect(auth.BETTER_AUTH_SECRET).toBe("auth-signing-secret-value");
+      expect(auth.GOOGLE_CLIENT_SECRET).toBe("google-client-secret-value");
       // Names are not enough: a privileged value under a harmless key would leak
       // just as well. Check the rendered values too.
       const webValues = Object.values(web).join("\n");
-      for (const secret of ["db-bootstrap-secret-value", "app-db-secret-value", "restore-role-secret-value"]) {
+      for (const secret of [
+        "db-bootstrap-secret-value",
+        "app-db-secret-value",
+        "restore-role-secret-value",
+        ...AUTH_SECRET_VALUES,
+      ]) {
         expect(webValues, `${secret} reached web-prod`).not.toContain(secret);
       }
       expect(db.POSTGRES_PASSWORD).toBe("db-bootstrap-secret-value");
       expect(db.APP_DB_PASSWORD).toBe("app-db-secret-value");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("pins AUTH_IMAGE to a sha256 digest in both environment examples", () => {
+    for (const file of [APP_ENV, STAGING_APP_ENV]) {
+      const value = envValue(file, "AUTH_IMAGE");
+      expect(value, `${file} must set AUTH_IMAGE`).toBeTruthy();
+      expect(value, `${file} must not deploy a mutable tag`).toMatch(
+        /^ghcr\.io\/[^@\s]+@sha256:[0-9a-f]{64}$/,
+      );
+    }
+    for (const file of [COMPOSE, STAGING_COMPOSE]) {
+      expect(fs.readFileSync(file, "utf8")).toContain("image: ${AUTH_IMAGE:?");
+    }
+  });
+
+  it("gives both auth services a Traefik load-balancer healthcheck", () => {
+    for (const [file, service] of [
+      [COMPOSE, "coffeemode-auth-prod-svc"],
+      [STAGING_COMPOSE, "coffeemode-auth-staging-svc"],
+    ] as const) {
+      const text = fs.readFileSync(file, "utf8");
+      for (const suffix of [
+        "loadbalancer.healthcheck.path=/health",
+        "loadbalancer.healthcheck.interval=10s",
+        "loadbalancer.healthcheck.timeout=3s",
+      ]) {
+        expect(text, `${file} is missing ${service}.${suffix}`).toContain(
+          `traefik.http.services.${service}.${suffix}`,
+        );
+      }
     }
   });
 
@@ -143,9 +254,12 @@ describe("prod compose environment contract", () => {
       fs.cpSync(path.join(REPO_ROOT, "scripts/devops"), path.join(sandbox, "scripts/devops"), { recursive: true });
       fs.mkdirSync(path.join(sandbox, "deploy/dokploy"), { recursive: true });
       fs.copyFileSync(COMPOSE, path.join(sandbox, "deploy/dokploy/docker-compose.prod.yml"));
+      const authMarker = `auth-marker-${process.pid}-${Date.now()}`;
       fs.writeFileSync(path.join(sandbox, "deploy/dokploy/.env.prod.db"), `POSTGRES_PASSWORD=${marker}\n`);
       fs.writeFileSync(path.join(sandbox, "deploy/dokploy/.env.prod"), `DATABASE_URL=postgres://app:${marker}@db.invalid/coffeemode\n`);
       fs.writeFileSync(path.join(sandbox, "deploy/dokploy/.env.prod.db.example"), "POSTGRES_PASSWORD=CHANGE_ME\n");
+      fs.writeFileSync(path.join(sandbox, "deploy/dokploy/.env.auth.prod"), `BETTER_AUTH_SECRET=${authMarker}\n`);
+      fs.writeFileSync(path.join(sandbox, "deploy/dokploy/.env.auth.staging"), `GOOGLE_CLIENT_SECRET=${authMarker}\n`);
       const out = path.join(sandbox, "out");
       execFileSync(
         "bash",
@@ -160,12 +274,16 @@ describe("prod compose environment contract", () => {
       expect(entries).not.toContain("deploy/dokploy/.env.prod.db\n");
       expect(entries.split("\n")).not.toContain("deploy/dokploy/.env.prod.db");
       expect(entries.split("\n")).not.toContain("deploy/dokploy/.env.prod");
+      expect(entries.split("\n")).not.toContain("deploy/dokploy/.env.auth.prod");
+      expect(entries.split("\n")).not.toContain("deploy/dokploy/.env.auth.staging");
       // Not just the name: no packaged file may carry the marker value.
       const extracted = path.join(sandbox, "extracted");
       fs.mkdirSync(extracted);
       execFileSync("tar", ["-xzf", path.join(out, archive ?? ""), "-C", extracted]);
       const hit = spawnSync("grep", ["-rl", marker, extracted], { encoding: "utf8" });
       expect(hit.status, "the bootstrap marker leaked into the configuration archive").toBe(1);
+      const authHit = spawnSync("grep", ["-rl", authMarker, extracted], { encoding: "utf8" });
+      expect(authHit.status, "the auth secret marker leaked into the configuration archive").toBe(1);
     } finally {
       fs.rmSync(sandbox, { recursive: true, force: true });
     }

@@ -1,10 +1,9 @@
 /**
  * Auth session gate (BRAWUKA-705, T1/T2/T3).
  *
- * The supabase-mock serves only token/user/logout/settings/health — it has
- * no `/auth/v1/authorize` handler, so the OAuth entry's
- * `signInWithOAuth` URL can never complete against the mock. Scope is
- * therefore the seams around the round-trip, not the round-trip itself:
+ * The E2E stack has no Google client, so no provider round-trip can
+ * complete. Scope is therefore the seams around the round-trip, not the
+ * round-trip itself:
  *
  *   1. Sign-in entry submits: the `/profile` gate renders one button per
  *      enabled provider from `auth.providers` in app.yaml (BRAWUKA-789) —
@@ -17,10 +16,11 @@
  *      the real DOM since the component suite mocks HeroUI.
  *   2. `/?auth=error` banner: the callback's failure redirect renders the
  *      `AuthCallbackError` alert (proves a failed sign-in is never silent).
- *   3. Injected session: a `mintSession` cookie for the fixture user lands
+ *   3. Injected session: a real `auth_session` row and `cm_auth.session_token`
+ *      cookie for the fixture user lands
  *      as authenticated UI — the map affordance flips from the "Sign in"
  *      glyph to the `Profile` initial link (`app-menu.tsx:125`).
- *   4. Sign-out (BRAWUKA-573): the session cookie clears, the persisted
+ *   4. Sign-out (BRAWUKA-573): the session row is deleted, the cookie clears, the persisted
  *      query-cache entry + TanStack client are dropped client-side, and the
  *      settings page re-renders the sign-in gate in place (no navigation).
  *   5. Account delete: a sacrificial one-shot user (never the shared
@@ -29,7 +29,7 @@
  */
 
 import { assert, shot } from "./gate-assert.mjs";
-import { assertSessionLanded, mintSession } from "./e2e-session.mjs";
+import { assertSessionLanded, e2eDatabaseUrl, mintSession } from "./e2e-session.mjs";
 import { clearGateArtifacts, withGateContext } from "./e2e-artifacts.mjs";
 
 // Sacrificial account-delete user: fixed UUID keeps the gate deterministic
@@ -48,9 +48,8 @@ async function checkSigninEntry({ base, createContext, attachErrorCollector, lab
       const checkErrors = attachErrorCollector(page, label, { path: "/profile", status: 200 }, consoleLines);
       await page.goto(`${base}/profile`, { waitUntil: "domcontentloaded" });
       // The sign-in entry is a server-action form (SignInButton): the
-      // submit button, its provider payload, and the post-submit state
-      // prove the wiring without touching the mock's missing authorize
-      // endpoint (no click-through — that 404s deterministically).
+      // submit button and its provider payload prove the wiring without a
+      // click-through (no Google client exists in the E2E stack).
       // BRAWUKA-789: `auth.providers` is the render contract — app.yaml
       // lists `google` only, so google is the visible primary and apple
       // must not exist in the DOM at all (a dead primary would fail here).
@@ -115,16 +114,16 @@ async function checkAuthErrorBanner({ base, createContext, attachErrorCollector,
   );
 }
 
-async function checkSessionLands({ base, supabaseUrl, userId, createContext, attachErrorCollector, label }) {
-  const sessionCookie = await mintSession(supabaseUrl, userId);
-  assert(sessionCookie, `${label}: supabase-mock unreachable at ${supabaseUrl}`);
+async function checkSessionLands({ base, dbUrl, userId, createContext, attachErrorCollector, label }) {
+  const sessionCookie = await mintSession(dbUrl, userId);
+  assert(sessionCookie, `${label}: E2E database unreachable — set DATABASE_URL`);
   await withGateContext(
     "auth-session",
     createContext,
     {},
     async (context, consoleLines) => {
       await context.addCookies([{ ...sessionCookie, url: base }]);
-      await assertSessionLanded({ base, supabaseUrl, request: context.request, label });
+      await assertSessionLanded({ base, dbUrl, request: context.request, label });
       const page = await context.newPage();
       const checkErrors = attachErrorCollector(page, label, { path: "/", status: 200 }, consoleLines);
       // Authenticated UI: the map affordance flips from the "Sign in"
@@ -155,14 +154,14 @@ async function checkSignOut({ base, sessionCookie, createContext, attachErrorCol
       const signOut = page.getByRole("button", { name: /Sign out|退出登录/i });
       await signOut.waitFor({ state: "visible", timeout: 15000 });
       // BRAWUKA-573 isolation: the server action clears the
-      // sb-*-auth-token cookie, the client drops the persisted query-cache
+      // cm_auth.session_token cookie, the client drops the persisted query-cache
       // entry + TanStack client, and the settings page re-renders the
       // anonymous sign-in gate in place (no navigation — the URL stays on
       // /settings with the cookie gone and the provider gate visible; per
       // BRAWUKA-789 the rendered primary is google, never apple).
       await signOut.click();
       await page.waitForFunction(
-        () => !document.cookie.split(";").some((c) => /sb-.*-auth-token/.test(c.trim())),
+        () => !document.cookie.split(";").some((c) => /(?:^|\s)cm_auth\.session_token=/.test(c.trim())),
         { timeout: 15000 },
       );
       const gate = page.getByRole("button", { name: /Continue with Google/i });
@@ -198,15 +197,15 @@ async function checkSignOut({ base, sessionCookie, createContext, attachErrorCol
   );
 }
 
-async function checkAccountDelete({ base, supabaseUrl, dbClient, createContext, label }) {
+async function checkAccountDelete({ base, dbUrl, dbClient, createContext, label }) {
   await dbClient.query(
     `insert into profiles (id, display_name, current_city)
      values ($1, 'E2E Sacrificial', 'San Francisco')
      on conflict (id) do update set display_name = 'E2E Sacrificial'`,
     [SACRIFICIAL_USER_ID],
   );
-  const sessionCookie = await mintSession(supabaseUrl, SACRIFICIAL_USER_ID);
-  assert(sessionCookie, `${label}: supabase-mock unreachable at ${supabaseUrl}`);
+  const sessionCookie = await mintSession(dbUrl, SACRIFICIAL_USER_ID);
+  assert(sessionCookie, `${label}: E2E database unreachable — set DATABASE_URL`);
   try {
     const context = await createContext({});
     try {
@@ -219,6 +218,10 @@ async function checkAccountDelete({ base, supabaseUrl, dbClient, createContext, 
         SACRIFICIAL_USER_ID,
       ]);
       assert(rows.length === 0, "sacrificial profile row survived DELETE /api/profile");
+      const authRows = await dbClient.query(`select id from auth_user where id = $1`, [
+        SACRIFICIAL_USER_ID,
+      ]);
+      assert(authRows.rows.length === 0, "sacrificial auth_user row survived DELETE /api/profile");
     } finally {
       await context.close();
     }
@@ -226,6 +229,7 @@ async function checkAccountDelete({ base, supabaseUrl, dbClient, createContext, 
     // Teardown must not depend on the delete surviving: remove leftovers
     // when the assertion above failed midway.
     await dbClient.query(`delete from profiles where id = $1`, [SACRIFICIAL_USER_ID]).catch(() => {});
+    await dbClient.query(`delete from auth_user where id = $1`, [SACRIFICIAL_USER_ID]).catch(() => {});
   }
 }
 
@@ -246,15 +250,15 @@ export async function runAuthSessionGate({
   createContext,
   attachErrorCollector,
 }) {
-  const supabaseUrl = process.env.E2E_SUPABASE_URL ?? "http://127.0.0.1:54321";
+  const dbUrl = e2eDatabaseUrl();
   clearGateArtifacts("auth-session");
-  const probe = await mintSession(supabaseUrl, userId);
+  const probe = await mintSession(dbUrl, userId);
   if (!probe) {
     if (process.env.CI) {
-      throw new Error(`${label}: supabase-mock unreachable at ${supabaseUrl}`);
+      throw new Error(`${label}: E2E database unreachable at ${dbUrl}`);
     }
     console.warn(
-      `[E2E] SKIP ${label}: supabase-mock unreachable at ${supabaseUrl} — start it with \`docker compose up -d supabase-mock\``,
+      `[E2E] SKIP ${label}: E2E database unreachable at ${dbUrl} — set DATABASE_URL to a seeded E2E database`,
     );
     return;
   }
@@ -263,12 +267,12 @@ export async function runAuthSessionGate({
   await checkAuthErrorBanner({ base, createContext, attachErrorCollector, label });
   const sessionCookie = await checkSessionLands({
     base,
-    supabaseUrl,
+    dbUrl,
     userId,
     createContext,
     attachErrorCollector,
     label,
   });
   await checkSignOut({ base, sessionCookie, createContext, attachErrorCollector, label });
-  await checkAccountDelete({ base, supabaseUrl, dbClient, createContext, label });
+  await checkAccountDelete({ base, dbUrl, dbClient, createContext, label });
 }

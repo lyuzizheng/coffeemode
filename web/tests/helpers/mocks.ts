@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { POI, POISearchResponse } from "@shared/places/types";
-import { fakeJwt } from "./auth";
 import { tinyWebP } from "./r2";
 
 /**
  * Journey mock factories (spec 0007 §10): the three seams where Stage-2
  * tests substitute fakes for the outside world. Real boundaries:
  * live Google via the poi-service worker, real R2/sharp image pipeline,
- * real Supabase Auth — none of which unit/journey tests may touch.
+ * real OAuth providers — none of which unit/journey tests may touch.
  */
 
 const GOOGLE_POI_FIXTURE_BASE = {
@@ -89,8 +88,6 @@ export interface TestSessionUser {
   id: string;
   displayName: string;
   currentCity: string;
-  /** Unsigned HS256 JWT for the Supabase auth mock (`fakeJwt` shape). */
-  jwt: string;
 }
 
 /**
@@ -100,14 +97,13 @@ export interface TestSessionUser {
  * with the caller's seeder (`seedMockDataset` / `seedBaseData` own their profiles).
  */
 export function createTestSessionUser(
-  userConfig: Partial<Omit<TestSessionUser, "jwt">> = {},
+  userConfig: Partial<TestSessionUser> = {},
 ): TestSessionUser {
   const id = userConfig.id ?? randomUUID();
   const user: TestSessionUser = {
     id,
     displayName: userConfig.displayName ?? "Test Nomad",
     currentCity: userConfig.currentCity ?? "singapore",
-    jwt: fakeJwt(id),
   };
   return user;
 }

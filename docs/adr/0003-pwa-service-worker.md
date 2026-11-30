@@ -18,13 +18,13 @@ Use `@serwist/turbopack` to generate the service worker. It supports Next.js 16'
 
 ### 2. Precache scope: app shell
 
-In addition to the build assets that Serwist precaches automatically (`/_next/static/*`), explicitly precache `/~offline`. The home page (`/`) is dynamic because it reads the Supabase session from cookies, so precaching it would cache user-specific HTML. Icons and fonts are immutable and cached at first runtime access; precaching them is unnecessary install bloat.
+In addition to the build assets that Serwist precaches automatically (`/_next/static/*`), explicitly precache `/~offline`. The home page (`/`) is dynamic because it reads the auth session from cookies, so precaching it would cache user-specific HTML. Icons and fonts are immutable and cached at first runtime access; precaching them is unnecessary install bloat.
 
 ### 3. Runtime caches
 
 | Route pattern | Strategy | TTL / limit | Rationale |
 | --- | --- | --- | --- |
-| `/` (document navigation) | `NetworkOnly` | — | Dynamic page that reads the Supabase session from cookies; offline fallback handles failed navigation |
+| `/` (document navigation) | `NetworkOnly` | — | Dynamic page that reads the auth session from cookies; offline fallback handles failed navigation |
 | `/_next/static/*` | `CacheFirst` | 1 year (immutable hashes) | Build assets never change without a new hash |
 | `/icons/*`, `/fonts/*` | `CacheFirst` | 1 year | Static assets |
 | `images.coffeemode.app/**/*.webp` | `CacheFirst` | 200 entries, 30 days LRU | R2 image variants are immutable after processing; serve from cache first, no revalidation round-trip |

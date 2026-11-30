@@ -42,7 +42,7 @@ vi.mock("@/lib/auth/get-user", () => ({
 /**
  * Build a canonical `NextRequest` and program the auth seam the same way the
  * HTTP suites do (`setCurrentTestUser`): without the mock, `getCurrentUser()`
- * hits Supabase instead of the test identity.
+ * hits the auth service instead of the test identity.
  */
 function routeRequest(
   method: string,

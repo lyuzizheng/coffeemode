@@ -130,7 +130,7 @@ function checkAllowRule(failures, allow, contract, signals) {
 
 /** The exact expression a dedicated bypass rule must BE so it bypasses
  *  every matching request — a signal buried inside a longer conjunction
- *  (`http.cookie contains "sb-" and http.cookie contains "x"`) only
+ *  (`http.cookie contains "cm_auth." and http.cookie contains "x"`) only
  *  bypasses requests that satisfy the extra terms, silently narrowing the
  *  declared bypass (same burial class as the allow-side r5/r7 findings). */
 function bypassTerm(kind, value) {

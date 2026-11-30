@@ -35,6 +35,15 @@ export async function setupDbFixtures({
     // Clean any prior run residuals
     await cleanupDbFixtures(dbClient);
 
+    // BRAWUKA-1082: sessions reference auth_user. Seed both fixture identities
+    // so a minted session and the profile row name the same UUID.
+    await dbClient.query(
+      `insert into auth_user (id, name, email, email_verified)
+       values ($1, 'E2E Nomad', 'e2e-nomad@coffeemode.test', true),
+              ($2, 'E2E Regular', 'e2e-regular@coffeemode.test', true)
+       on conflict (id) do update set name = excluded.name, email = excluded.email`,
+      [E2E_USER_ID, E2E_USER2_ID],
+    );
     await dbClient.query(
       `insert into profiles (id, display_name, current_city)
        values ($1, 'E2E Nomad', 'San Francisco'), ($2, 'E2E Regular', 'San Francisco')
@@ -203,6 +212,10 @@ export async function cleanupDbFixtures(dbClient) {
       [E2E_USER_ID, E2E_USER2_ID],
     ]);
     await dbClient.query(`delete from profiles where id = any ($1::uuid[])`, [
+      [E2E_USER_ID, E2E_USER2_ID],
+    ]);
+    // Auth rows last: auth_session/auth_account cascade from auth_user.
+    await dbClient.query(`delete from auth_user where id = any ($1::uuid[])`, [
       [E2E_USER_ID, E2E_USER2_ID],
     ]);
     await dbClient.query("COMMIT");

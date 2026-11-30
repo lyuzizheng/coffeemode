@@ -5,7 +5,9 @@
 #   - web-prod: Next.js standalone container on internal port 3000
 #   - db-prod: Dokploy Postgres `postgis/postgis:16-3.4` with its own volume,
 #     reachable only on coffeemode-prod-network at :5432 (no published port).
-#     App data lives here; Supabase keeps Auth only (ADR-0010, BRAWUKA-1010).
+#     App data and auth rows live here (ADR-0010/0011).
+#   - auth-prod: standalone Better Auth container on internal port 3001
+#     (BRAWUKA-1082). Traefik routes /api/auth here on the same origin.
 #     DATABASE_URL/DIRECT_URL use explicit sslmode=disable — there is no TLS hop
 #     and no route from outside the stack.
 #   - Ingress: Web container connects to external traefik-net for Traefik routing
@@ -66,6 +68,7 @@ services:
       PORT: 3000
       HOSTNAME: 0.0.0.0
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in shell environment, via docker compose --env-file .env.prod, or Dokploy environment}
+      AUTH_SERVICE_URL: http://auth-prod:3001
       # OpenTelemetry → Grafana Cloud Tempo (BRAWUKA-606). Non-secret, so it is
       # pinned here instead of left to a Dokploy env paste. The credential
       # (`OTEL_EXPORTER_OTLP_HEADERS`) stays in .env.prod.
@@ -126,6 +129,54 @@ services:
         reservations:
           cpus: "1.00"
           memory: 1024M
+  auth-prod:
+    image: ${AUTH_IMAGE:?AUTH_IMAGE must be the reviewed auth-service digest}
+    container_name: coffeemode-auth-prod
+    restart: unless-stopped
+    depends_on:
+      db-prod:
+        condition: service_healthy
+    env_file:
+      - .env.auth.prod
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      HOST: 0.0.0.0
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in shell environment, via docker compose --env-file .env.prod, or Dokploy environment}
+    networks:
+      - coffeemode-prod-network
+      - traefik-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3001/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.coffeemode-auth-prod.rule=(Host(`${PROD_DOMAIN:-cafemood.app}`) || Host(`www.${PROD_DOMAIN:-cafemood.app}`)) && PathPrefix(`/api/auth`)"
+      - "traefik.http.routers.coffeemode-auth-prod.entrypoints=websecure"
+      - "traefik.http.routers.coffeemode-auth-prod.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.coffeemode-auth-prod.priority=100"
+      - "traefik.http.routers.coffeemode-auth-prod.service=coffeemode-auth-prod-svc"
+      - "traefik.http.services.coffeemode-auth-prod-svc.loadbalancer.server.port=3001"
+      - "traefik.http.services.coffeemode-auth-prod-svc.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.coffeemode-auth-prod-svc.loadbalancer.healthcheck.interval=10s"
+      - "traefik.http.services.coffeemode-auth-prod-svc.loadbalancer.healthcheck.timeout=3s"
+    deploy:
+      update_config:
+        order: start-first
+        failure_action: rollback
+        delay: 5s
+        monitor: 15s
+        max_failure_ratio: 0
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+        reservations:
+          cpus: "0.20"
+          memory: 128M
   # Application database (ADR-0010). First initialization creates the
   # non-superuser `coffeemode` role from db-init/10-app-role.sh; later restarts
   # reuse the volume and skip init. Deployed by BRAWUKA-1011.

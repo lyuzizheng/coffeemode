@@ -132,6 +132,7 @@ CANONICAL_ROOTS=(
   "" "web/" "web/tests/" "web/tests/integration/" "web/tests/components/"
   "web/tests/devops/" "web/tests/helpers/" "web/tests/fixtures/"
   "web/scripts/" "web/scripts/lib/" "web/lib/" "web/lib/api/" "web/shared/"
+  "auth-service/" "auth-service/test/" "scripts/agent-qa/"
   "web/config/" "docs/" "deploy/" "scripts/" "image-service/" "poi-service/"
 )
 

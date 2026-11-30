@@ -15,12 +15,13 @@ import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { profileFromUser } from "@/lib/auth/profiles";
-import type { SessionUser } from "@/lib/auth/get-user";
+import type { SessionUser } from "@/lib/auth/session-user";
 import {
   VERIFIED_USER_HEADER,
   decodeVerifiedUser,
 } from "@/lib/auth/verified-user";
-import { createSupabaseServerClient, isAuthConfigured } from "@/lib/auth/supabase-server";
+import { getCurrentUser } from "@/lib/auth/get-user";
+import { canVerifySessions } from "@/lib/auth/env";
 import { appConfig } from "@/lib/config";
 import { detectIpCity, findCity, type CityInfo, type Coordinates } from "@/lib/cities";
 import { getProfile } from "@/lib/db/profile";
@@ -51,29 +52,22 @@ export interface MapEntryProps {
 }
 
 /**
- * Session + profile fetch with graceful degradation: Supabase or Postgres
+ * Session + profile fetch with graceful degradation: auth or Postgres
  * outages degrade to the signed-out/anonymous view instead of a 500.
  * `cache()` dedupes it across the cafe lookup, generateMetadata, and
  * loadMapEntry within one request.
  *
- * BRAWUKA-644: on /cafes/[id] the proxy already ran getUser() and forwards
- * the verified identity on x-verified-user — reuse it so a signed-in page
- * view costs ONE getUser() network call, not two. Absent/malformed header
- * (every other route, or a proxy-side getUser failure) falls back to a
- * local getUser().
+ * BRAWUKA-644: on /cafes/[id] the proxy already verified the session and
+ * forwards the identity on x-verified-user — reuse it so a signed-in page
+ * view costs ONE session read, not two. Absent/malformed header (every other
+ * route, or a proxy-side verification failure) falls back to a local read.
  */
 export const loadMapSession = cache(
   async (): Promise<{ user: SessionUser | null; profile: UserProfileDto | null }> => {
-    if (!isAuthConfigured()) return { user: null, profile: null };
+    if (!canVerifySessions()) return { user: null, profile: null };
     let user = decodeVerifiedUser((await headers()).get(VERIFIED_USER_HEADER));
     if (user === undefined) {
-      const supabase = await createSupabaseServerClient();
-      try {
-        const { data } = await supabase.auth.getUser();
-        user = data.user;
-      } catch {
-        return { user: null, profile: null };
-      }
+      user = await getCurrentUser();
     }
     if (!user) return { user: null, profile: null };
     try {

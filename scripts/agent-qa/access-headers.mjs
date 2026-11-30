@@ -9,7 +9,7 @@
  * Fail-closed: unset variables throw — the run aborts before touching staging
  * instead of probing it unauthenticated. The pair returned here is a
  * network-layer identity only; it grants no in-app privilege and never
- * includes the Supabase `service_role` key (that key stays server-side in
+ * includes any auth or database secret (those stay server-side in
  * `scripts/agent-qa/session.mjs` and must never reach a prompt, page, or
  * client bundle).
  */

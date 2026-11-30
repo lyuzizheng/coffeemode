@@ -22,7 +22,7 @@
 
 
 import { DRAWER_DIALOG_SELECTOR, assert, shot } from "./gate-assert.mjs";
-import { assertSessionLanded, mintSession } from "./e2e-session.mjs";
+import { assertSessionLanded, e2eDatabaseUrl, mintSession } from "./e2e-session.mjs";
 import { clearGateArtifacts, withGateContext } from "./e2e-artifacts.mjs";
 
 const EDITED_NOTE = "Edited by the T9 lifecycle gate.";
@@ -174,15 +174,15 @@ export async function runCheckinLifecycleGate({
   createContext,
   attachErrorCollector,
 }) {
-  const supabaseUrl = process.env.E2E_SUPABASE_URL ?? "http://127.0.0.1:54321";
+  const dbUrl = e2eDatabaseUrl();
   clearGateArtifacts("checkin-lifecycle");
-  const sessionCookie = await mintSession(supabaseUrl, userId);
+  const sessionCookie = await mintSession(dbUrl, userId);
   if (!sessionCookie) {
     if (process.env.CI) {
-      throw new Error(`${label}: supabase-mock unreachable at ${supabaseUrl}`);
+      throw new Error(`${label}: E2E database unreachable at ${dbUrl}`);
     }
     console.warn(
-      `[E2E] SKIP ${label}: supabase-mock unreachable at ${supabaseUrl} — start it with \`docker compose up -d supabase-mock\``,
+      `[E2E] SKIP ${label}: E2E database unreachable at ${dbUrl} — set DATABASE_URL to a seeded E2E database`,
     );
     return;
   }
@@ -197,7 +197,7 @@ export async function runCheckinLifecycleGate({
     {},
     async (context, consoleLines) => {
       await context.addCookies([{ ...sessionCookie, url: base }]);
-      await assertSessionLanded({ base, supabaseUrl, request: context.request, label });
+      await assertSessionLanded({ base, dbUrl, request: context.request, label });
       const page = await context.newPage();
       const checkErrors = attachErrorCollector(page, label, { path: `/cafes/${cafeId}`, status: 200 }, consoleLines);
 

@@ -1,0 +1,58 @@
+import { authServiceUrl } from "@/lib/auth/auth-service-client";
+import { apiError } from "@/lib/api/response";
+import { logError } from "@/lib/observability/server-log";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/**
+ * Same-origin passthrough to the standalone auth service (BRAWUKA-1082).
+ *
+ * In deployed environments Traefik routes `/api/auth/*` directly to the auth
+ * container; this handler is the local-development path (and a safety net if
+ * the route rule is missing). It forwards method, query, body, cookies, and
+ * every `Set-Cookie` unchanged, so the browser sees one origin either way.
+ *
+ * The route sits outside `apiRoute()` on purpose: the auth service owns the
+ * wire contract, status codes, and cookie writes, and the wrapper would
+ * double-parse bodies and add a product rate limit to OAuth callbacks.
+ * `check-route-guards.mjs` carries a documented exemption.
+ */
+async function forward(request: Request): Promise<Response> {
+  const base = authServiceUrl();
+  if (!base) return apiError("internal_error", 503);
+  try {
+    const url = new URL(request.url);
+    const target = `${base}${url.pathname}${url.search}`;
+    const headers = new Headers(request.headers);
+    headers.delete("host");
+    const init: RequestInit & { duplex?: "half" } = {
+      method: request.method,
+      headers,
+      redirect: "manual",
+      cache: "no-store",
+    };
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      init.body = request.body;
+      init.duplex = "half";
+    }
+    const upstream = await fetch(target, init);
+    const responseHeaders = new Headers();
+    upstream.headers.forEach((value, name) => {
+      if (name.toLowerCase() !== "set-cookie") responseHeaders.set(name, value);
+    });
+    for (const cookie of upstream.headers.getSetCookie?.() ?? []) {
+      responseHeaders.append("set-cookie", cookie);
+    }
+    return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+  } catch (error) {
+    logError({ route: `${request.method} /api/auth`, error });
+    return apiError("internal_error", 500);
+  }
+}
+
+export const GET = forward;
+export const POST = forward;
+export const PUT = forward;
+export const PATCH = forward;
+export const DELETE = forward;

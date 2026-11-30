@@ -58,7 +58,7 @@ describe("parsePostgresConnection — TLS follows sslmode alone", () => {
   // host with no sslmode keeps the driver default exactly like any other host.
   const HOST_CASES: ReadonlyArray<[string, string, string, Ssl]> = [
     ["Dokploy internal host", "db.internal:5432", "?sslmode=disable", false],
-    ["Supabase-shaped host with no sslmode", "db.ref.supabase.co:5432", "", undefined],
+    ["remote host with no sslmode", "db.ref.example.com:5432", "", undefined],
     ["Supabase-shaped host with disable", "db.ref.supabase.co:5432", "?sslmode=disable", false],
     ["Supabase-shaped host with require", "db.ref.supabase.co:5432", "?sslmode=require", STRICT_TLS],
     ["pooler-shaped host with no sslmode", "aws-0-staging.pooler.supabase.com:6543", "", undefined],

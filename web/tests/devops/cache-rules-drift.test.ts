@@ -68,7 +68,7 @@ const REQ = {
   zhCookie: { path: "/cafes/x", host: "cafemood.app", cookie: "locale=zh", acceptLanguage: "en-US,en;q=0.9" },
   zhHeader: { path: "/cafes/x", host: "cafemood.app", cookie: "", acceptLanguage: "zh-CN,zh;q=0.9" },
   zhTw: { path: "/cafes/x", host: "cafemood.app", cookie: "", acceptLanguage: "zh-TW" },
-  auth: { path: "/cafes/x", host: "cafemood.app", cookie: "sb-access-token=eyJ…", acceptLanguage: "en" },
+  auth: { path: "/cafes/x", host: "cafemood.app", cookie: "cm_auth.session_token=opaque", acceptLanguage: "en" },
   staging: { path: "/cafes/x", host: "staging.cafemood.app", cookie: "", acceptLanguage: "en" },
   otherPath: { path: "/settings", host: "cafemood.app", cookie: "", acceptLanguage: "en" },
 };
@@ -103,7 +103,7 @@ describe("cafe-shell CDN cache rules", () => {
   // FIRST, so under last-match-wins it can never disable the allow rule
   // (the v7 defect put an unconditional rule AFTER it). The allow rule
   // runs LAST and overrides the catch-all only where every exclusion
-  // holds. Structure: catch-all deny, zone-wide bypasses (sb-, staging
+  // holds. Structure: catch-all deny, zone-wide bypasses (cm_auth., staging
   // host), allow last; response phase pins Set-Cookie responses no-store
   // (contract bypass.onResponseSetCookie).
   it("orders deny-first so excluded requests cannot reach the cache", () => {
@@ -116,7 +116,7 @@ describe("cafe-shell CDN cache rules", () => {
       expect(rule.action_parameters.cache).toBe(false);
     }
     // Every locale signal the allow rule negates is denied earlier — the
-    // catch-all covers path-scoped signals; sb-/host have dedicated
+    // catch-all covers path-scoped signals; cm_auth./host have dedicated
     // zone-wide rules.
     const signalTerms = [...allow.expression.matchAll(/not \(([^)]+?)\)/g)]
       .map((m) => m[1]);
@@ -224,10 +224,10 @@ describe("cache-policy checker adversarial payloads", () => {
     {
       name: "uppercase auth term",
       mutate: (p: CloudflareCacheRuleset) => {
-        allowRule(p).expression = allowRule(p).expression.replace('"sb-"', '"SB-"');
+        allowRule(p).expression = allowRule(p).expression.replace('"cm_auth."', '"CM_AUTH."');
       },
       req: REQ.auth,
-      pattern: /does not exclude cookiePrefix "sb-"/,
+      pattern: /does not exclude cookiePrefix "cm_auth."/,
     },
     {
       name: "uppercase locale term",
@@ -260,12 +260,12 @@ describe("cache-policy checker adversarial payloads", () => {
       name: "double-negated auth term",
       mutate: (p: CloudflareCacheRuleset) => {
         allowRule(p).expression = allowRule(p).expression.replace(
-          'not (http.cookie contains "sb-")',
-          'not (not (http.cookie contains "sb-"))',
+          'not (http.cookie contains "cm_auth.")',
+          'not (not (http.cookie contains "cm_auth."))',
         );
       },
       req: REQ.auth,
-      pattern: /not\(not|does not exclude cookiePrefix "sb-"/,
+      pattern: /not\(not|does not exclude cookiePrefix "cm_auth."/,
     },
     {
       name: "or-branch bypasses exclusions",
@@ -287,7 +287,7 @@ describe("cache-policy checker adversarial payloads", () => {
         });
       },
       req: REQ.auth,
-      pattern: /does not exclude cookiePrefix "sb-"/,
+      pattern: /does not exclude cookiePrefix "cm_auth."/,
     },
     {
       name: "appended allow missing staging exclusion",
@@ -295,7 +295,7 @@ describe("cache-policy checker adversarial payloads", () => {
         p.request.rules.push({
           ...allowRule(p),
           description: "en-US allow without staging exclusion",
-          expression: 'starts_with(http.request.uri.path, "/cafes/") and not (http.cookie contains "sb-") and not (http.cookie contains "locale=") and not (any(http.request.headers["accept-language"][*] wildcard "*zh*"))',
+          expression: 'starts_with(http.request.uri.path, "/cafes/") and not (http.cookie contains "cm_auth.") and not (http.cookie contains "locale=") and not (any(http.request.headers["accept-language"][*] wildcard "*zh*"))',
         });
       },
       req: REQ.staging,
@@ -306,11 +306,11 @@ describe("cache-policy checker adversarial payloads", () => {
       // The r7 payload: the four required conjuncts appear as PIECES of a
       // compound not(A and B), which only excludes a request matching
       // every inner term at once — a flat `and`-split credited them as
-      // real exclusions while an en-US sb- request still cached.
+      // real exclusions while an en-US cm_auth. request still cached.
       mutate: (p: CloudflareCacheRuleset) => {
         allowRule(p).expression =
           'not (starts_with(http.request.uri.path, "/cafes/") and ' +
-          'not (http.cookie contains "sb-") and not (http.cookie contains "locale=") and ' +
+          'not (http.cookie contains "cm_auth.") and not (http.cookie contains "locale=") and ' +
           'not (any(http.request.headers["accept-language"][*] wildcard "*zh*")) and ' +
           'http.host ne "staging.cafemood.app" and http.cookie contains "x") and ' +
           'any(http.request.headers["accept-language"][*] wildcard "*en-US*")';
@@ -325,7 +325,7 @@ describe("cache-policy checker adversarial payloads", () => {
       // string early, the `)` inside the literal drops its depth, and
       // every required exclusion inside the outer `not (…)` then READS
       // as a top-level conjunct — while the real grammar keeps the
-      // paren inside the string and the sb- request still caches.
+      // paren inside the string and the cm_auth. request still caches.
       mutate: (p: CloudflareCacheRuleset) => {
         p.request.rules.push({
           ...allowRule(p),
@@ -333,7 +333,7 @@ describe("cache-policy checker adversarial payloads", () => {
           expression:
             'not (http.cookie contains "x\\" ) \\"y" and ' +
             'starts_with(http.request.uri.path, "/cafes/") and ' +
-            'not (http.cookie contains "sb-") and not (http.cookie contains "locale=") and ' +
+            'not (http.cookie contains "cm_auth.") and not (http.cookie contains "locale=") and ' +
             'not (any(http.request.headers["accept-language"][*] wildcard "*zh*")) and ' +
             'http.host ne "staging.cafemood.app" and ' +
             'starts_with(http.request.uri.path, "/cafes/")) and ' +
@@ -341,22 +341,22 @@ describe("cache-policy checker adversarial payloads", () => {
         });
       },
       req: { ...REQ.auth, acceptLanguage: "en-US" },
-      pattern: /does not exclude cookiePrefix "sb-"/,
+      pattern: /does not exclude cookiePrefix "cm_auth."/,
     },
     {
       name: "auth bypass narrowed inside a conjunction",
       mutate: (p: CloudflareCacheRuleset) => {
         const sbBypass = p.request.rules.find(
-          (r) => r.expression === 'http.cookie contains "sb-"',
+          (r) => r.expression === 'http.cookie contains "cm_auth."',
         )!;
-        sbBypass.expression = 'http.cookie contains "sb-" and http.cookie contains "x"';
+        sbBypass.expression = 'http.cookie contains "cm_auth." and http.cookie contains "x"';
       },
-      // The canonical allow still excludes sb- itself, so the request
+      // The canonical allow still excludes cm_auth. itself, so the request
       // bypasses — the fault is contract-side: the declared zone-wide
       // bypass no longer fires zone-wide.
       req: REQ.auth,
       expect: false,
-      pattern: /no bypass covers cookiePrefix "sb-"/,
+      pattern: /no bypass covers cookiePrefix "cm_auth."/,
     },
   ])("rejects the $name fault", ({ mutate, req, expect: expected = true, pattern }) => {
     const p = fresh();

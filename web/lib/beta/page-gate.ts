@@ -12,9 +12,8 @@ import { expireSessionCookies } from "./session-cookies";
  * Runs in the proxy, before routing, and answers a refused page request by
  * REWRITING it to the beta surface instead of redirecting:
  *
- * - the address bar keeps the URL the visitor asked for, so a magic link's
- *   `#access_token=` fragment (BRAWUKA-956) survives — a redirect would drop
- *   it and break that sign-in path mid-flight;
+ * - the address bar keeps the URL the visitor asked for, so a deep link
+ *   survives — a redirect would replace it;
  * - no redirect loop can exist between `/` and `/beta`;
  * - one branch covers anonymous, unverifiable, and refused sessions.
  *

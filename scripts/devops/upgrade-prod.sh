@@ -8,7 +8,7 @@
 #   1. Pre-Promotion Gate: Enforces green Staging smoke tests before proceeding
 #   2. Mandatory Safety Snapshot: Runs ./backup.sh --env prod --reason pre-migration
 #   3. Zero-Downtime Migration Rules: Pre-flight checks for non-breaking DDL
-#   4. Database Migration Execution: Applies migrations over DIRECT_URL (Supabase
+#   4. Database Migration Execution: Applies migrations over DIRECT_URL (environment
 #      session/direct connection — never the transaction pooler)
 #   5. Zero-Downtime Rolling Swap: Triggers Dokploy/Traefik container update (start-first)
 #   6. Post-Deployment Verification: Runs smoke-test.sh prod

@@ -44,7 +44,7 @@ export const dynamic = "force-dynamic";
 // the page body would be streamed with a 200 status.
 // React `cache` dedupes the viewer lookup across loadCafe + the page body.
 // The proxy verifies the session and hands it over on x-verified-user
-// (BRAWUKA-644), so loadMapSession costs no getUser() network call on this
+// (BRAWUKA-644), so loadMapSession costs no extra session read on this
 // route. The session is shared with the map-entry loader (DG124): the SSR
 // shell and the app it hydrates into resolve auth identically.
 const loadCafe = cache(async (id: string) => {
@@ -169,7 +169,7 @@ export default async function CafePage({ params }: { params: Promise<{ id: strin
   const viewer = session.user;
   // Owner view (DG146/DG147): delete + hide controls and the private badge
   // render only for the creator. Signed-in requests bypass the CDN shell
-  // cache (sb-* cookie rule), so this never leaks into the shared shell.
+  // cache (cm_auth. cookie rule), so this never leaks into the shared shell.
   const isOwner = Boolean(viewer && cafe.created_by === viewer.id);
   const isPrivate = cafe.visibility === "private";
 

@@ -73,7 +73,7 @@ const CASES = [
     request: {
       host: "cafemood.app",
       path: PROBE_PATH,
-      cookie: "sb-abcdef-auth-token=1",
+      cookie: "cm_auth.session_token=opaque",
       acceptLanguage: ["en"],
     },
     cache: false,
@@ -133,7 +133,7 @@ export function checkOutcomes(payload, contract) {
 const RESPONSE_CASES = [
   {
     name: "response sets a cookie",
-    request: { host: "cafemood.app", path: PROBE_PATH, setCookie: ["sb-refresh=1; Path=/"] },
+    request: { host: "cafemood.app", path: PROBE_PATH, setCookie: ["cm_auth.session_token=opaque; Path=/"] },
     noStore: true,
   },
   {

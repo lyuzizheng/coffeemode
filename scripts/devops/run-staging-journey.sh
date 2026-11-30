@@ -12,9 +12,8 @@
 #   0. Drift precheck: repo migrations vs staging ledger
 #      (web/scripts/check-migration-drift.mjs, read-only; names the gap, never
 #      applies anything — step 1 converges it).
-#   1. Setup: idempotent migrations via web/scripts/migrate.mjs, then Supabase
-#      Auth verification via scripts/devops/setup-supabase.mjs (skippable with
-#      --skip-setup).
+#   1. Setup: idempotent migrations via web/scripts/migrate.mjs, then a check
+#      that the standalone `auth_*` tables exist (skippable with --skip-setup).
 #   2. Run: real-DB journey suites (API calls + stored-state assertions) with
 #      ALLOW_REMOTE_INTEGRATION_DB=1. Each suite provisions isolated
 #      `{prefix}_{pid}_{uuid}` databases and drops them in afterAll
@@ -59,9 +58,9 @@ Usage:
 
 Options:
   --suite <journey|http|db|all>  Which suites to run (default: journey)
-  --skip-setup                   Skip setup-supabase.mjs provisioning
-  --setup-verify-only            Pass --verify-only to setup (no DDL/mutations)
-  --setup-dry-run                Pass --dry-run to setup (log planned actions)
+  --skip-setup                   Skip the migration/schema setup step
+  --setup-verify-only            Check the schema without applying migrations
+  --setup-dry-run                Print the setup plan without applying it
   --skip-cleanup                 Skip stale test-database sweep at the end
   --dry-run                      Print the plan without running anything
   -h, --help                     Show this help message and exit
@@ -72,15 +71,11 @@ Environment:
                               run through the :6543 pooler, spec 0010 §4).
   STAGING_MAX_WORKERS         Optional. Vitest worker cap for this run;
                               default from web/config/app.yaml §staging.
-  SUPABASE_URL                Optional. Enables Supabase Auth endpoint checks.
-  SUPABASE_SECRET_KEY         Optional. Enables privileged setup verification
-                              (legacy SUPABASE_SERVICE_ROLE_KEY accepted).
-  SUPABASE_PUBLISHABLE_KEY    Optional. Enables publishable-key auth checks
-                              (legacy SUPABASE_ANON_KEY accepted).
 
-Without Supabase keys the setup step runs with --skip-auth (DB provisioning
-and verification only). Production databases are never targeted: there is no
-default URL, and non-local hosts always require ALLOW_REMOTE_INTEGRATION_DB=1.
+Auth lives in this same database (BRAWUKA-1082), so setup only applies the
+schema and verifies the `auth_*` tables exist. Production databases are never
+targeted: there is no default URL, and non-local hosts always require
+ALLOW_REMOTE_INTEGRATION_DB=1.
 
 One run at a time per staging server: a second instance exits non-zero at
 the mkdir lock (spec 0010 §4); CI runs serialize via the workflow
@@ -131,21 +126,6 @@ fi
 [[ "$STAGING_MAX_WORKERS" =~ ^[1-9][0-9]*$ ]] || fail "STAGING_MAX_WORKERS must be a positive integer (got '${STAGING_MAX_WORKERS:-}')"
 export VITEST_MAX_WORKERS="$STAGING_MAX_WORKERS"
 
-AUTH_ARGS=()
-if [[ -n "${SUPABASE_URL:-}" ]]; then
-  AUTH_ARGS+=(--supabase-url "$SUPABASE_URL")
-else
-  warn "SUPABASE_URL unset — Auth verification will be skipped"
-  AUTH_ARGS+=(--skip-auth)
-fi
-# New API-key names first, legacy names as the migration fallback (BRAWUKA-950).
-SECRET_KEY="${SUPABASE_SECRET_KEY:-${SUPABASE_SERVICE_ROLE_KEY:-}}"
-PUBLISHABLE_KEY="${SUPABASE_PUBLISHABLE_KEY:-${SUPABASE_ANON_KEY:-}}"
-[[ -n "$SECRET_KEY" ]] && AUTH_ARGS+=(--service-role-key "$SECRET_KEY")
-[[ -n "$PUBLISHABLE_KEY" ]] && AUTH_ARGS+=(--anon-key "$PUBLISHABLE_KEY")
-[[ "$SETUP_VERIFY_ONLY" == "1" ]] && AUTH_ARGS+=(--verify-only)
-[[ "$SETUP_DRY_RUN" == "1" ]] && AUTH_ARGS+=(--dry-run)
-
 case "$SUITE" in
   journey) SUITE_CMDS=("npm run test:integration:journey") ;;
   http)    SUITE_CMDS=("npm run test:integration:http") ;;
@@ -161,7 +141,7 @@ LOCK_DIR="${TMPDIR:-/tmp}/coffeemode-staging-journey-${LOCK_HOST}.lock"
 if [[ "$DRY_RUN" == "1" ]]; then
   log "Plan (dry-run; nothing executed):"
   log "  0. drift precheck: node scripts/check-migration-drift.mjs --database-url \$STAGING_DATABASE_URL"
-  [[ "$SKIP_SETUP" == "0" ]] && log "  1. setup: node web/scripts/migrate.mjs (DATABASE_URL=$STAGING_DATABASE_URL) && node scripts/devops/setup-supabase.mjs ${AUTH_ARGS[*]}"
+  [[ "$SKIP_SETUP" == "0" ]] && log "  1. setup: node web/scripts/migrate.mjs (DATABASE_URL=$STAGING_DATABASE_URL) + auth_* table check"
   [[ "$SKIP_SETUP" == "1" ]] && log "  1. setup: skipped"
   i=2
   for cmd in "${SUITE_CMDS[@]}"; do
@@ -189,13 +169,25 @@ if [[ "$SKIP_SETUP" == "0" ]]; then
   log "Step 0: migration-drift precheck (repo vs staging ledger)"
   node "$WEB_DIR/scripts/check-migration-drift.mjs" --database-url "$STAGING_DATABASE_URL" || \
     warn "drift precheck reported a gap — setup below will converge it; promotion stays blocked until this precheck is green"
-  log "Step 1: staging setup (migrations + auth verify)"
+  log "Step 1: staging setup (migrations + auth schema verify)"
   if [[ "$SETUP_VERIFY_ONLY" == "1" || "$SETUP_DRY_RUN" == "1" ]]; then
     log "  migrations: skipped (--setup-verify-only / --setup-dry-run)"
   else
     node "$WEB_DIR/scripts/migrate.mjs"
   fi
-  node "$REPO_ROOT/scripts/devops/setup-supabase.mjs" "${AUTH_ARGS[@]}"
+  # Auth tables live in the environment database (BRAWUKA-1082). A missing
+  # table after migration is a schema gap, not an auth outage.
+  ( cd "$WEB_DIR" && node --input-type=module -e '
+import pg from "pg";
+const client = new pg.Client({ connectionString: process.env.STAGING_DATABASE_URL });
+await client.connect();
+try {
+  const { rows } = await client.query("select to_regclass($1) as name", ["public.auth_user"]);
+  if (!rows[0]?.name) throw new Error("auth_user table missing — run migrations");
+  console.log("auth schema present");
+} finally {
+  await client.end();
+}' )
 else
   log "Step 1: setup skipped (--skip-setup)"
 fi

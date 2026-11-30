@@ -152,6 +152,11 @@ else
         image_service=true
         integration=true
         ;;
+      # Standalone auth service (BRAWUKA-1082): its own Node package, real-DB
+      # tests, and the image both environments deploy.
+      auth-service/*)
+        integration=true
+        ;;
       poi-service/*)
         poi_service=true
         ;;

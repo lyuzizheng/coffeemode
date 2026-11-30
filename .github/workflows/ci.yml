@@ -220,15 +220,13 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install chromium
 
-      - name: Start Supabase mock (T8 real-session sign-in)
-        working-directory: .
-        run: docker compose up -d --wait supabase-mock
-
       - name: E2E MVP smoke suite
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
           # Ephemeral CI database: the fail-closed seed guard (BRAWUKA-216) needs an explicit opt-in to seed it.
           ALLOW_SEED_DEV_DB: "1"
+          BETTER_AUTH_URL: http://localhost:3000
+          AUTH_SERVICE_URL: http://localhost:3001
         run: npm run test:e2e
 
       - name: E2E mobile viewport subset
@@ -236,11 +234,16 @@ jobs:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
           ALLOW_SEED_DEV_DB: "1"
           E2E_VIEWPORT: mobile
+          BETTER_AUTH_URL: http://localhost:3000
+          AUTH_SERVICE_URL: http://localhost:3001
         run: npm run test:e2e
 
       - name: Closed-beta gate E2E (anonymous / refused / admitted)
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
+          ALLOW_SEED_DEV_DB: "1"
+          BETTER_AUTH_URL: http://localhost:3000
+          AUTH_SERVICE_URL: http://localhost:3001
         run: npm run test:e2e:beta
 
       # After both passes: the runner wipes web/.e2e-artifacts/ at suite start
@@ -305,10 +308,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Start MinIO and Supabase mock
+      - name: Start MinIO
         working-directory: .
         run: |
-          docker compose up -d --wait minio supabase-mock
+          docker compose up -d --wait minio
           docker compose run --rm minio-init
 
       - name: Install image-service dependencies (for image round-trip)
@@ -318,6 +321,8 @@ jobs:
       - name: Real Postgres integration tests
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
+          BETTER_AUTH_URL: http://localhost:3000
+          AUTH_SERVICE_URL: http://localhost:3001
         run: npm run test:integration
 
 
@@ -328,6 +333,8 @@ jobs:
       - name: Real Postgres HTTP lifecycle integration tests
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
+          BETTER_AUTH_URL: http://localhost:3000
+          AUTH_SERVICE_URL: http://localhost:3001
         run: npm run test:integration:http
       - name: Real MinIO/R2 image round-trip tests
         env:
@@ -349,6 +356,47 @@ jobs:
           name: coverage-integration-report
           path: web/coverage-integration
           if-no-files-found: ignore
+
+  auth-service-gate:
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+        env:
+          POSTGRES_USER: coffeemode
+          POSTGRES_PASSWORD: coffeemode
+          POSTGRES_DB: coffeemode
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U coffeemode -d coffeemode"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: auth-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: auth-service/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Service tests on real Postgres
+        env:
+          DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
+        run: npm test
+
+      - name: Build the deployable image
+        run: docker build -t coffeemode-auth:ci .
 
   image-service-gate:
     needs: changes
@@ -423,6 +471,7 @@ jobs:
       - application-static
       - application-e2e
       - integration-gate
+      - auth-service-gate
       - image-service-gate
       - poi-service-gate
     if: always()

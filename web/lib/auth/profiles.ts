@@ -3,21 +3,28 @@ import "server-only";
 import { appConfig } from "@/lib/config";
 
 /**
- * Profile upsert on OAuth sign-in (spec 0001, auth-foundation slice).
+ * Display projection for a Better Auth user (spec 0001, auth-foundation slice).
  *
- * `profiles.id` is the Supabase auth user id. The first sign-in creates the
- * row; later sign-ins only refresh `last_seen_at` — a name the user edits in
- * the app must never be clobbered by provider metadata on re-login.
+ * `profiles.id` is the auth user id. Better Auth keeps the same UUID the
+ * Supabase user had (BRAWUKA-1082), so check-ins, cafes, navigations, and
+ * history stay attached without a merge. The auth service owns the profile
+ * write at sign-in; this module derives the display name and avatar the pages
+ * show before (or without) a stored profile row.
  *
  * Provider metadata is untrusted input: `display_name` is truncated to the
  * product cap and `avatar_url` must come from a known IdP/storage CDN host
- * (BRAWUKA-635) — anything else is stored as NULL and the UI falls back to
+ * (BRAWUKA-635) — anything else is treated as absent and the UI falls back to
  * the name initial.
  */
 
-type SupabaseUserLike = {
+export type AuthUserLike = {
   id: string;
   email?: string | null;
+  /** Better Auth `user.name` (provider display name). */
+  name?: string | null;
+  /** Better Auth `user.image` (provider avatar URL). */
+  image?: string | null;
+  /** Older session fixtures still carry provider metadata under this key. */
   user_metadata?: {
     full_name?: string;
     name?: string;
@@ -88,8 +95,8 @@ export function sanitizeAvatarUrl(raw: string | null | undefined): string | null
   return null;
 }
 
-/** Derive the profile fields we store from Supabase user metadata. */
-export function profileFromUser(user: SupabaseUserLike): ProfileInput {
+/** Derive the profile fields we store from an auth user record. */
+export function profileFromUser(user: AuthUserLike): ProfileInput {
   const meta = user.user_metadata ?? {};
   // First non-empty provider name candidate, truncated to the product
   // display-name cap (`profile.displayNameMaxChars`, the same bound PATCH
@@ -100,6 +107,7 @@ export function profileFromUser(user: SupabaseUserLike): ProfileInput {
   for (const candidate of [
     meta.full_name,
     meta.name,
+    user.name,
     meta.user_name,
     meta.preferred_username,
     user.email?.split("@")[0],
@@ -114,33 +122,6 @@ export function profileFromUser(user: SupabaseUserLike): ProfileInput {
   return {
     id: user.id,
     displayName,
-    avatarUrl: sanitizeAvatarUrl(meta.avatar_url ?? meta.picture ?? null),
+    avatarUrl: sanitizeAvatarUrl(user.image ?? meta.avatar_url ?? meta.picture ?? null),
   };
-}
-
-/** Minimal query-runner shape so the upsert is testable with a mock. */
-type QueryRunner = (text: string, params: unknown[]) => Promise<unknown>;
-
-const UPSERT_SQL = `
-  insert into profiles (id, display_name, avatar_url, last_seen_at)
-  values ($1, $2, $3, now())
-  on conflict (id) do update set last_seen_at = now()
-  returning id, (xmax = 0) as inserted
-`;
-
-/**
- * Upsert the profile row for a signed-in user. Returns whether this sign-in
- * created the row (`inserted === true` on first login).
- */
-export async function upsertProfile(
-  user: SupabaseUserLike,
-  runQuery: QueryRunner,
-): Promise<{ id: string; inserted: boolean }> {
-  const input = profileFromUser(user);
-  const result = (await runQuery(UPSERT_SQL, [
-    input.id,
-    input.displayName,
-    input.avatarUrl,
-  ])) as { rows: { id: string; inserted: boolean }[] };
-  return { id: result.rows[0].id, inserted: result.rows[0].inserted };
 }

@@ -28,8 +28,8 @@ Accepted (2026-09-04 — BRAWUKA-50 architecture and deployment specification; r
 
 2. Dual-Stack Environment Architecture (Backend & Data Isolation):
    Staging and Production environments run as separate Dokploy compose stacks,
-   each backed by its own Dokploy VPS Postgres service; Supabase keeps Auth only
-   (ADR-0010, BRAWUKA-1010).
+   each backed by its own Dokploy VPS Postgres service and its own standalone
+   Better Auth container (ADR-0010/0011, BRAWUKA-1082).
    - Database, storage, and backend networks are 100% isolated:
      - Staging Database: Dokploy VPS Postgres `db-staging`
        (`postgis/postgis:16-3.4`, application data, BRAWUKA-507)
@@ -38,11 +38,12 @@ Accepted (2026-09-04 — BRAWUKA-50 architecture and deployment specification; r
      - App runtime connects over `DATABASE_URL`; migrations/backups/restores run over
        `DIRECT_URL`. Both use the environment's internal service on `:5432` with
        explicit `sslmode=disable` (no published port, `dokploy-network` only).
-     - Supabase serves Auth only; no application table is reachable through its Data API.
+     - Auth rows live in that same database (`public.auth_*`); no hosted auth
+       project or Data API remains.
     - No host-published database port and no database DNS name outside `dokploy-network`.
       GitHub Actions `staging-journey` verification runs against an ephemeral runner-local Postgres
       container (`docker compose up -d --wait postgres`, `postgis/postgis:16-3.4`, BRAWUKA-525),
-      completely decoupling ephemeral CI scratch database load from the staging Supabase project.
+      completely decoupling ephemeral CI scratch database load from the staging database.
       The previous Dokploy VPS CI Postgres service (`coffeemode-ci-postgres`, BRAWUKA-474) and
       tunnel route are deprecated and scheduled for decommission.
      - Independent local backup dirs (`backups/staging/`, `backups/prod/`).
@@ -67,6 +68,11 @@ Accepted (2026-09-04 — BRAWUKA-50 architecture and deployment specification; r
    - Step 1: Pre-migration database backup (`deploy/dokploy/backup-postgres.sh`)
    - Step 2: Database schema migration execution (`npm run db:migrate`)
    - Step 3: Deployment trigger (Dokploy webhook or compose pull/up)
+   - Auth image: published from the same release tag by
+     `.github/workflows/auth-image.yml`; set `AUTH_IMAGE` to the reviewed digest
+     and recreate `auth-<env>` after the web migration step, never before it
+   - Auth rollback: restore the previous `AUTH_IMAGE` digest with the web image;
+     `rollback-prod.sh` only swaps the web image
    - Step 4: Post-deployment automated smoke test (`deploy/dokploy/smoke-test.sh`)
 
    Since BRAWUKA-690 the web image entrypoint (`web/docker-entrypoint.sh`) additionally
@@ -96,7 +102,8 @@ Accepted (2026-09-04 — BRAWUKA-50 architecture and deployment specification; r
 
 7. Cloudflare Dual Services & CDN Edge Invariants:
    - Dedicated credentials and bindings for Staging vs. Production Cloudflare services.
-   - Cloudflare CDN edge rules MUST bypass caching on Supabase session cookies (sb-*),
+   - Cloudflare CDN edge rules MUST bypass caching on Better Auth cookies
+     (`cm_auth.` / `__Secure-cm_auth.` / `cm_viewer`),
      Set-Cookie headers, and every request carrying a non-default-locale signal
      (locale= cookie, zh Accept-Language); the zone plan has no custom cache keys,
      so locale safety is a bypass contract, not a Vary (BRAWUKA-821/834).
@@ -104,8 +111,8 @@ Accepted (2026-09-04 — BRAWUKA-50 architecture and deployment specification; r
      location headers for city resolution (DG128).
 
 8. Secret Hygiene:
-   - Database credentials, Dokploy API/deploy tokens, Supabase service keys, and
-     Cloudflare tokens MUST NEVER be committed to git.
+   - Database credentials, Dokploy API/deploy tokens, auth signing/Google
+     secrets, and Cloudflare tokens MUST NEVER be committed to git.
    - Secrets are managed exclusively via Dokploy environment variables and Multica agent env.
 ```
 
@@ -151,7 +158,7 @@ In addition to the application stacks, Dokploy historically managed an isolated 
                     │ PostGIS 16 on VPS     │   │ PostGIS 16 on VPS     │
                     │ dokploy-network :5432 │   │ dokploy-network :5432 │
                     └───────────────────────┘   └───────────────────────┘
-                       (Supabase: STAGING Auth)    (Supabase: PROD Auth)
+                     (auth-staging)               (auth-prod)
 
                GitHub Actions CI Runner (staging-journey)
                                     │
@@ -195,8 +202,8 @@ In addition to the application stacks, Dokploy historically managed an isolated 
 
 ### 3. Cloudflare dual services & edge matrix
 
-The full three-environment matrix — including local development, Supabase
-project refs, Postgres connection modes, and access rules — is canonical in
+The full three-environment matrix — including local development, auth image
+digests, Postgres connection modes, and access rules — is canonical in
 spec 0010 §1. The table below covers the deployed staging/production edge only.
 | Dimension | Staging Environment | Production Environment |
 | --- | --- | --- |
@@ -205,7 +212,7 @@ spec 0010 §1. The table below covers the deployed staging/production edge only.
 | Cloudflare Proxy Mode | Orange-cloud (Proxied) | Orange-cloud (Proxied) |
 | SSL / TLS Encryption | Full (Strict) | Full (Strict) |
 | Min TLS Version | TLS 1.2 (observe, then tighten to 1.3) | TLS 1.2 (observe, then tighten to 1.3) |
-| Edge Caching Rule | Bypass cache for all routes | Cache HTML shells (`s-maxage`); Bypass on `sb-*`/`locale` cookies & `Set-Cookie` |
+| Edge Caching Rule | Bypass cache for all routes | Cache HTML shells (`s-maxage`); Bypass on `cm_auth.`/`cm_viewer`/`locale` cookies & `Set-Cookie` |
 | Edge Locale Safety (intended policy) | Bypass all routes | Cache `/cafes/*` only when the request cannot resolve to a non-default locale — no `locale=` cookie, no `zh` in Accept-Language (i18n/request.ts precedence: cookie → Accept-Language → en). Custom cache keys are unavailable on this zone's plan, so safety is a bypass contract; generated `deploy/dokploy/cache-rules.json` (contract) + `deploy/dokploy/cloudflare-cache-rules.json` (deployable payload incl. the response-phase Set-Cookie no-store rule, BRAWUKA-834; complement fallback BRAWUKA-836) |
 | Cloudflare Managed Transforms | Add visitor location headers (`CF-IPCity`, `CF-IPCountry`) | Add visitor location headers (`CF-IPCity`, `CF-IPCountry`) |
 | Image Storage (R2 Bucket) | `coffeemode-images-staging` | `coffeemode-images-prod` |
@@ -214,7 +221,7 @@ spec 0010 §1. The table below covers the deployed staging/production edge only.
 | POI Worker Service | `poi-service-staging` | `poi-service-prod` |
 | Worker D1 Database | `poi-store-staging` | `poi-store` |
 | Worker KV Namespace | `poi-cache-staging` | `poi-cache` |
-| Supabase Auth Instance | Staging project `ojujmjewtbquiddswyrg` (Google OAuth) | Production project `rsdzcegylqgccaneomph` (Apple + Google) |
+| Auth Service | `auth-staging` container (reviewed digest) | `auth-prod` container (same digest) |
 | Rate Limiter Backend | `memory` (single container, ADR-0006) | `memory` (single container, ADR-0006; a multi-replica deploy needs a new shared-store decision — the Postgres backend was deleted by BRAWUKA-378) |
 
 ## CI/CD & deployment flow specification
@@ -329,7 +336,7 @@ Per BRAWUKA-475, the nightly work_stats recompute and Helpful ranking snapshot e
 | --- | --- |
 | VPS host reboot or crash | Dokploy and Docker daemon restart on system boot. Containers configure `restart: unless-stopped`. Traefik recovers Let's Encrypt certificates from persistent acme.json volume. |
 | Production database migration failure | Pre-migration snapshot exists. Deploy pipeline (`deploy-release.sh`) halts prior to deployment swap. The live container continues serving traffic against the unmodified schema. |
-| Cloudflare CDN caching session cookies | Traefik / Next.js emit `Cache-Control: private, no-cache` on authenticated responses. Cloudflare CDN cache rule explicitly configured to BYPASS caching whenever request cookie contains `sb-*` or response header contains `Set-Cookie`. |
+| Cloudflare CDN caching session cookies | Traefik / Next.js emit `Cache-Control: private, no-cache` on authenticated responses. Cloudflare CDN cache rule explicitly configured to BYPASS caching whenever a request cookie starts with `cm_auth.` / `cm_viewer` or a response carries `Set-Cookie`. |
 | Locale cache poisoning | Next.js App Router sets `s-maxage` on public pages (`/cafes/[id]`, sitemaps) and negotiates locale via `locale` cookie → `Accept-Language`. The zone plan has no custom cache keys, so the Cloudflare rule caches `/cafes/*` only for requests that cannot resolve to a non-default locale (bypass on `locale=` cookie and `zh` Accept-Language) — a locale-signalled request can never be served a cross-locale shell (BRAWUKA-821/834). |
 | Docker disk space exhaustion from images | Dokploy scheduled system prune removes dangling images and exited build containers. Host backup retention policy prunes local archives older than 14 days (prod) or 7 days (staging). |
 | Webhook-mode deployment race | Dokploy deploys asynchronously following webhook trigger. Deploy pipeline polls `/api/health` until release tag or boot_time updates before executing smoke tests, preventing false green certification of the pre-existing container. |

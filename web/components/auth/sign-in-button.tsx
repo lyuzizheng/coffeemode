@@ -9,7 +9,7 @@ import { AuthErrorMessage } from "./auth-error-message";
 interface SignInButtonProps {
   provider: OAuthProvider;
   variant: "primary" | "outline";
-  /** Disabled when auth cannot work (e.g. Supabase env not configured). */
+  /** Disabled when auth cannot work (e.g. AUTH_SERVICE_URL not configured). */
   disabled?: boolean;
   /** Safe return path after OAuth callback (e.g. "/profile"). */
   next?: string;

@@ -440,6 +440,34 @@ describe("auth-only Dokploy compose project", () => {
           { encoding: "utf8", env: dockerEnv() },
         );
         expect(result.status, "a missing Google pair must fail closed").not.toBe(0);
+        // Compose reports whichever `:?` guard it interpolates first, and that
+        // order is not stable across environments (BRAWUKA-1105). Accept
+        // either name; the per-variable tests below pin each guard.
+        expect(`${result.stderr}${result.stdout}`).toMatch(
+          /GOOGLE_CLIENT_(ID|SECRET) must be set in the auth compose project environment/,
+        );
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it.each(ENVIRONMENTS)("fails closed without the Google client id in $env", (environment) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
+      try {
+        writeFixture(tmp, environment, { googleClientId: null });
+        const result = spawnSync(
+          "docker",
+          [
+            "compose",
+            "-f",
+            path.join(tmp, environment.file),
+            "--env-file",
+            path.join(tmp, ".env"),
+            "config",
+          ],
+          { encoding: "utf8", env: dockerEnv() },
+        );
+        expect(result.status, "a missing Google client id must fail closed").not.toBe(0);
         expect(`${result.stderr}${result.stdout}`).toMatch(
           /GOOGLE_CLIENT_ID must be set in the auth compose project environment/,
         );

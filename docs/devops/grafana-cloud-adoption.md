@@ -66,7 +66,7 @@ Stack 已经授权可用（BRAWUKA-604），但**数据面是空的**。这份�
 | ~~`web/lib/observability/api-error-sink.ts`~~ | **已删除（BRAWUKA-607）**。error / warn / access 行现在由 `web/lib/observability/otlp-logs.ts` 走 OTLP 进 Grafana Cloud Loki，和 trace 同一个 SDK 与 endpoint。 |
 | `web/proxy.ts` | Next.js 16 的 proxy（原 middleware）。**Next 16 里 proxy 默认跑 Node.js runtime**，所以它能用 Node 版 OTel SDK —— 这是「日志走 OTLP」可行的前提。 |
 | `/api/health` | `{ok, version, boot_time}` |
-| `/api/heartbeat` | 真实 DB round-trip（`select 1`），Better Stack 轮询它；同时是 Supabase 免费档项目的 keepalive（BRAWUKA-284） |
+| `/api/heartbeat` | 真实 DB round-trip（`select 1`），作为数据库就绪探针（BRAWUKA-284；Supabase keepalive 已随 BRAWUKA-1082 退役） |
 | `poi-service` / `image-service` | `console.error` + wrangler `[observability]`（数据留在 Cloudflare 侧） |
 | `scripts/devops/smoke-test.sh` | 11 条部署后契约，bash + curl，手动跑 |
 | OTel / Sentry / prom-client / Faro | **都没有**（OTel 在 PR #590 里，未合） |
@@ -226,7 +226,7 @@ CoffeeMode 的量级离 50 GB/月差着几个数量级（粗估 10 万请求/月
 
 **第二层（免费）—— 主动探针**：一个 cron Worker（`uptime-probe`），每 5 分钟：
 
-- `GET https://cafemood.app/api/heartbeat`（真实 DB round-trip，同时是 Supabase 免费档项目的 keepalive，BRAWUKA-284）和 `GET /api/health`。
+- `GET https://cafemood.app/api/heartbeat`（真实 DB round-trip，数据库就绪探针，BRAWUKA-284）和 `GET /api/health`。
 - 结果推给 Grafana Cloud（OTLP logs 或 Loki push），由 **Grafana Alerting** 报警 —— 告警大脑只有一个。
 - 探针 UA 必须先加进 WAF 白名单（BRAWUKA-237 的规则现在只放行 Better Stack UA + `cafemood-smoke/1.0`，curl 默认 UA 在边缘就被 challenge）。
 
@@ -265,7 +265,7 @@ CoffeeMode 的量级离 50 GB/月差着几个数量级（粗估 10 万请求/月
 | 项 | 理由 | 备注 |
 |---|---|---|
 | **k6** | 发布前压测 `/api/search` | 500 VUh 够 smoke + 小规模 load |
-| **Database Observability** | PostGIS 空间查询慢的时候需要 `pg_stat_statements` | 需要 Supabase 侧开扩展 + 建监控用户 |
+| **Database Observability** | PostGIS 空间查询慢的时候需要 `pg_stat_statements` | 需要在环境 Postgres 侧开扩展 + 建监控用户 |
 | **IRM / OnCall** | 3 个免费用户 | 现在一个人，Alerting + Slack 就够，等有轮值再上 |
 | **Frontend Observability (Faro)** | 前端 JS 错误追踪 + session replay | 页面分析和 CWV 已由 Cloudflare Web Analytics 覆盖，只有需要错误追踪时才上 |
 
@@ -305,7 +305,7 @@ graph TD
 4. **标签基数**：Loki 只留低基数 label（OTLP 原生端点默认只把 `service_name` / `service_namespace` 做 index label，其余进 structured metadata）；Prometheus 不要用 `client_id`、`request_id`、`route` 做 label。spanmetrics 的 `http.route` 是例外，但**必须用路由模板**（`/api/cafes/[id]`）而不是原始 path。
 5. **MCP 计费**：Grafana 把每个通过 MCP 连接的用户算作 Assistant 活跃用户，消耗 40M token 配额。
 6. **cron Worker 是单点视角**：见 §3 P1-1。它不能替代多地域探测。
-7. **`/api/heartbeat` 有双重职责**：除了 uptime 信号，它的真实 DB round-trip 是 Supabase 免费档项目的 keepalive（BRAWUKA-284）。探针必须继续打 `/api/heartbeat`（5 分钟间隔正好），不能只打 `/api/health`，否则项目会睡死。
+7. **`/api/heartbeat` 的 DB round-trip**：它是数据库就绪信号（BRAWUKA-284）；Supabase keepalive 已随 BRAWUKA-1082 退役。探针仍应打 `/api/heartbeat` 以覆盖数据库，不只打 `/api/health`。
 8. **WAF 白名单**：BRAWUKA-237 的规则只放行 Better Stack UA + `cafemood-smoke/1.0`，curl 默认 UA 在边缘就被 challenge。cron Worker 探针上线前必须把它的 UA 加进白名单，否则 uptime 全是假阴性。
 9. **`cafemood.app` 现在就是 502**（BRAWUKA-500，prod web 零容器）。uptime 探针上线后会立刻报警 —— 这是正确行为，不是误报。要么先修 BRAWUKA-500，要么接受探针一上线就红。
 

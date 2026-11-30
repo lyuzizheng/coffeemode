@@ -11,7 +11,7 @@ import {
 } from "../helpers/db";
 
 // BRAWUKA-337: the drift check (repo migrations vs schema_migrations ledger)
-// must stay red-green without a live Supabase project — exercised here against
+// must stay red-green without a live hosted auth project — exercised here against
 // a throwaway local Postgres database. Staging/prod wiring runs the same
 // script over DIRECT_URL (scripts/devops/run-staging-journey.sh Step 0,
 // upgrade-prod.sh Step 3).

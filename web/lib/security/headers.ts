@@ -33,7 +33,7 @@
  *   `URL.createObjectURL` (checkin-photos, checkin-resume, toWebP).
  * - `http://localhost:9000` (non-production only) — local MinIO presign
  *   target and image host.
- * - Supabase Auth: client only calls same-origin `/api/*` routes; the
+ * - Auth service: the client only calls same-origin `/api/auth/*`; the
  *   realtime/WebSocket path is unused, so no `wss:` exception is granted.
  *
  * CSP notes:

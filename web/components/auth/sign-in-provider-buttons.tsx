@@ -12,7 +12,7 @@ interface SignInProviderButtonsProps {
  * One button per enabled provider, in `auth.providers` order (BRAWUKA-789):
  * the first provider is the primary CTA, the rest outline. A provider that
  * is not enabled is absent from the DOM — never rendered disabled — so the
- * panel cannot offer a sign-in path Supabase would reject. All sign-in
+ * panel cannot offer a sign-in path the auth service would reject. All sign-in
  * gates render this list; callers own only the surrounding panel copy and
  * layout.
  */

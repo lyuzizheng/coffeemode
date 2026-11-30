@@ -14,12 +14,12 @@
  *      switch is the positive `?city=` control. Folded in: rt-* chip country
  *      fallback, persisted `currentCityName` win, unknown-id capitalization.
  *
- * Needs DB (profile row + scope cafe) and supabase-mock for check 1's
+ * Needs DB (profile row + scope cafe) and E2E database for check 1's
  * session; check 2 is anonymous. Desktop only.
  */
 
 import { assert, shot } from "./gate-assert.mjs";
-import { assertSessionLanded, mintSession } from "./e2e-session.mjs";
+import { assertSessionLanded, e2eDatabaseUrl, mintSession } from "./e2e-session.mjs";
 import { clearGateArtifacts, withGateContext } from "./e2e-artifacts.mjs";
 
 const SLUG = "city-scope";
@@ -56,7 +56,7 @@ async function writeOnboarding(page, state) {
 }
 
 /** Check 1 — a forged `currentCityName` never wins for a launch id (BRAWUKA-696). */
-async function checkProfileCityPrecedence({ base, supabaseUrl, dbClient, sessionCookie, createContext, attachErrorCollector, label }) {
+async function checkProfileCityPrecedence({ base, dbUrl, dbClient, sessionCookie, createContext, attachErrorCollector, label }) {
   await dbClient.query(
     `insert into profiles (id, display_name, current_city, current_city_name)
      values ($1, 'E2E Forge', 'shanghai', $2)
@@ -75,7 +75,7 @@ async function checkProfileCityPrecedence({ base, supabaseUrl, dbClient, session
           { ...sessionCookie, url: base },
           { name: "locale", value: locale, url: base },
         ]);
-        await assertSessionLanded({ base, supabaseUrl, request: context.request, label });
+        await assertSessionLanded({ base, dbUrl, request: context.request, label });
         const page = await context.newPage();
         const checkErrors = attachErrorCollector(page, label, { path: "/profile", status: 200 }, consoleLines);
         await page.goto(`${base}/profile`, { waitUntil: "domcontentloaded" });
@@ -226,22 +226,22 @@ async function checkRuntimeSearchScope({ base, dbClient, createContext, attachEr
  * @param {Function} options.attachErrorCollector smoke-suite console/pageerror collector.
  */
 export async function runCityScopeGate({ label, base, dbClient, createContext, attachErrorCollector }) {
-  const supabaseUrl = process.env.E2E_SUPABASE_URL ?? "http://127.0.0.1:54321";
+  const dbUrl = e2eDatabaseUrl();
   clearGateArtifacts(SLUG);
   // Same convention as the other session gates: probe once, skip locally
-  // when the mock is down, fail in CI.
-  const sessionCookie = await mintSession(supabaseUrl, FORGE_USER_ID);
+  // when the database is down, fail in CI.
+  const sessionCookie = await mintSession(dbUrl, FORGE_USER_ID);
   if (!sessionCookie) {
     if (process.env.CI) {
-      throw new Error(`${label}: supabase-mock unreachable at ${supabaseUrl}`);
+      throw new Error(`${label}: E2E database unreachable at ${dbUrl}`);
     }
     console.warn(
-      `[E2E] SKIP ${label}: supabase-mock unreachable at ${supabaseUrl} — start it with \`docker compose up -d supabase-mock\``,
+      `[E2E] SKIP ${label}: E2E database unreachable at ${dbUrl} — set DATABASE_URL to a seeded E2E database`,
     );
     return;
   }
   try {
-    await checkProfileCityPrecedence({ base, supabaseUrl, dbClient, sessionCookie, createContext, attachErrorCollector, label });
+    await checkProfileCityPrecedence({ base, dbUrl, dbClient, sessionCookie, createContext, attachErrorCollector, label });
     await checkRuntimeSearchScope({ base, dbClient, createContext, attachErrorCollector, label });
   } finally {
     await dbClient.query(`delete from cafes where id = $1`, [SCOPE_CAFE_ID]).catch(() => {});

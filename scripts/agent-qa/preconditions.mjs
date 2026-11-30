@@ -6,14 +6,14 @@
  * but until this module existed no deterministic script produced that set: the
  * QA agent inferred it each round from prose, and after the key rename
  * (BRAWUKA-950) it kept applying the retired variable names — so a resolvable
- * staging Supabase triple still read as `blocked (supabase-keys missing)`.
+ * staging database still read as `blocked (staging-auth-db missing)`.
  *
  * The run contract is now: execute this script, pass its `satisfied` array to
  * `planRound` verbatim. Never infer a precondition from memory or from a
  * previous round.
  *
  *   node scripts/agent-qa/preconditions.mjs
- *   {"satisfied":["access-token","supabase-keys"],"missing":[],"unverified":[...],...}
+ *   {"satisfied":["access-token","staging-auth-db"],"missing":[],"unverified":[...],...}
  *
  * Three buckets, never mixed:
  *
@@ -26,8 +26,7 @@
  *
  * Names come from the journey registry, so attaching a new precondition to a
  * journey cannot leave it out of this report. Resolution reuses the same
- * resolvers the runner uses (`supabase-env.mjs` fallback chain included: new
- * key names first, legacy names accepted while deployments migrate).
+ * resolvers the runner uses (`auth-env.mjs`).
  *
  * Usage:
  *   node scripts/agent-qa/preconditions.mjs [--help]
@@ -40,7 +39,7 @@ import { pathToFileURL } from "node:url";
 
 import { accessEnvMissing } from "./access-headers.mjs";
 import { AGENT_QA_JOURNEYS } from "./journeys.mjs";
-import { supabaseEnvMissing } from "./supabase-env.mjs";
+import { agentQaAuthEnvMissing } from "./auth-env.mjs";
 
 /** @typedef {"satisfied" | "missing" | "unverified"} PreconditionState */
 
@@ -52,7 +51,7 @@ import { supabaseEnvMissing } from "./supabase-env.mjs";
  */
 const ENV_CONTRACTS = new Map([
   ["access-token", accessEnvMissing],
-  ["supabase-keys", supabaseEnvMissing],
+  ["staging-auth-db", agentQaAuthEnvMissing],
 ]);
 
 /**

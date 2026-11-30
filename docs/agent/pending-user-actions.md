@@ -1,5 +1,13 @@
 # Pending User Actions
 
+> **2026-11-30 — Supabase is retired (ADR-0011, BRAWUKA-1082).** Sections 1–3
+> below are historical. The current owner actions are: a Google OAuth client per
+> environment with `{site}/auth/callback`, a 32+ character
+> `BETTER_AUTH_SECRET`, the reviewed `AUTH_IMAGE` digest, and the environment
+> database. Do not provision new Supabase keys or users; see
+> `deploy/dokploy/.env.auth.<env>.example`.
+
+
 Things only the repo owner can provide or approve — account creation, credential
 provisioning, dashboard toggles, and approval of agent-drafted design artifacts
 (spec 0004 decision 6b). The agent cannot perform these. Credentials are never

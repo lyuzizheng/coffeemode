@@ -1,3 +1,7 @@
+> **2026-11-30 — auth notes superseded.** ADR-0011 / BRAWUKA-1082 moved auth
+> to the standalone `auth-service/` container. Supabase references below are
+> historical context, not current architecture.
+
 # CoffeeMode Web — File Notes
 
 ## 2026-09-24 (BRAWUKA-698 — mobile search-filter sheet floats ~15dvh off bottom)

@@ -15,7 +15,7 @@ import { parsePostgresConnection } from "../../scripts/lib/postgres-connection.m
  *
  * `DATABASE_URL` names the environment's Dokploy Postgres service; its explicit
  * `sslmode` alone decides TLS (ADR-0010 §2). Server-side only — the browser
- * never talks to Postgres. Every route handler verifies the Supabase session
+ * never talks to Postgres. Every route handler verifies the auth session
  * before touching this pool.
  */
 

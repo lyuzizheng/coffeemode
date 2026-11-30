@@ -20,7 +20,7 @@
  */
 
 import { assert, shot } from "./gate-assert.mjs";
-import { assertSessionLanded, mintSession } from "./e2e-session.mjs";
+import { assertSessionLanded, e2eDatabaseUrl, mintSession } from "./e2e-session.mjs";
 import { clearGateArtifacts, withGateContext } from "./e2e-artifacts.mjs";
 
 function creationBody(photoId) {
@@ -95,7 +95,7 @@ async function checkDetailPage(page, base, cafeId) {
 }
 
 async function driveCreation(ctx) {
-  const { label, base, createContext, attachErrorCollector, supabaseUrl, sessionCookie, photoId } = ctx;
+  const { label, base, createContext, attachErrorCollector, dbUrl, sessionCookie, photoId } = ctx;
   let cafeId = null;
   await withGateContext(
     "cafe-creation",
@@ -103,7 +103,7 @@ async function driveCreation(ctx) {
     {},
     async (context, consoleLines) => {
       await context.addCookies([{ ...sessionCookie, url: base }]);
-      await assertSessionLanded({ base, supabaseUrl, request: context.request, label });
+      await assertSessionLanded({ base, dbUrl, request: context.request, label });
       const page = await context.newPage();
       const checkErrors = attachErrorCollector(page, label, { path: "/", status: 200 }, consoleLines);
       await checkPoiSearch(context.request, base);
@@ -144,14 +144,14 @@ export async function runCafeCreationGate({
   createContext,
   attachErrorCollector,
 }) {
-  const supabaseUrl = process.env.E2E_SUPABASE_URL ?? "http://127.0.0.1:54321";
+  const dbUrl = e2eDatabaseUrl();
   clearGateArtifacts("cafe-creation");
-  const sessionCookie = await mintSession(supabaseUrl, userId);
+  const sessionCookie = await mintSession(dbUrl, userId);
   if (!sessionCookie) {
     if (process.env.CI) {
-      throw new Error(`${label}: supabase-mock unreachable at ${supabaseUrl}`);
+      throw new Error(`${label}: E2E database unreachable at ${dbUrl}`);
     }
-    console.warn(`[E2E] SKIP ${label}: supabase-mock unreachable at ${supabaseUrl}`);
+    console.warn(`[E2E] SKIP ${label}: E2E database unreachable at ${dbUrl}`);
     return;
   }
   const photoId = crypto.randomUUID();
@@ -166,7 +166,7 @@ export async function runCafeCreationGate({
     dbClient,
     createContext,
     attachErrorCollector,
-    supabaseUrl,
+    dbUrl,
     sessionCookie,
     photoId,
   };

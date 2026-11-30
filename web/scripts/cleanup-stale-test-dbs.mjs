@@ -8,8 +8,8 @@ import { DEFAULT_DB_URL, evaluateRemoteTarget, isTestDatabaseName } from "./lib/
  * Journey / HTTP / DB integration suites provision one database per run via
  * `web/tests/helpers/db.ts` (`{prefix}_{pid}_{uuid32}`, e.g.
  * `coffeemode_journey_dc_1234_ab12…`) and drop it in `afterAll`. A crashed or
- * killed run leaves orphans behind — on a shared staging Supabase project
- * those accumulate. This script lists (default dry-run) or drops (`--apply`)
+ * killed run leaves orphans behind, and on a shared staging database they
+ * accumulate. This script lists (default dry-run) or drops (`--apply`)
  * databases that match the provisioned-test pattern.
  *
  * Safety rules (canonical in `scripts/lib/test-db-policy.mjs`, shared with

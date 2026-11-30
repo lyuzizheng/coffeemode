@@ -28,9 +28,9 @@ jobs:
     name: staging-journey
     runs-on: ubuntu-latest
     # Secrets live ONLY in the GitHub Environment `staging` (spec 0010 §5).
-    # Nothing staging touches `NEXT_PUBLIC_*`; the runner maps secrets to
-    # server-side env (`SUPABASE_*`) itself. STAGING_DATABASE_URL targets the
-    # runner-local postgres container (BRAWUKA-525).
+    # Nothing staging touches `NEXT_PUBLIC_*`; the runner receives only
+    # STAGING_DATABASE_URL and reads auth rows from the same database
+    # (BRAWUKA-1082).
     environment: staging
     # No retries: a staging failure must fail loud (log + artifact), never
     # flake-green. The run never blocks a merge; triage from the uploaded log.
@@ -53,19 +53,15 @@ jobs:
       - name: Start runner-local Postgres
         run: docker compose -f ../docker-compose.yml up -d --wait postgres
 
-      - name: Start MinIO and Supabase mock
+      - name: Start MinIO
         run: |
-          docker compose -f ../docker-compose.yml up -d --wait minio supabase-mock
+          docker compose -f ../docker-compose.yml up -d --wait minio
           docker compose -f ../docker-compose.yml run --rm minio-init
 
       - name: Staging user-journey suites (all)
         env:
           STAGING_DATABASE_URL: postgresql://coffeemode:coffeemode@localhost:5432/coffeemode
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          # New API-key names (BRAWUKA-950). The `||` keeps a half-migrated
-          # GitHub Environment green until the legacy secrets are deleted.
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY || secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_ANON_KEY }}
+          ALLOW_SEED_DEV_DB: "1"
         run: bash ../scripts/devops/run-staging-journey.sh --suite all
 
       - name: Failure notice

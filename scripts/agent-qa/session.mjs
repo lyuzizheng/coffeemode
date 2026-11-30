@@ -1,198 +1,155 @@
 /**
- * Agent-QA session bootstrap (BRAWUKA-408).
+ * Agent-QA session bootstrap (BRAWUKA-408, BRAWUKA-1082).
  *
- * Staging sessions for the agent browser are bootstrapped through the
- * Supabase Auth Admin API with the staging secret key, then handed
- * to the browser as a magic-link URL for navigation through the real
- * `/auth/callback` route — the same code path a human invite email uses.
- * `sb-*` cookies are NEVER injected: that would couple the scaffold to
- * `@supabase/ssr` cookie internals.
+ * Staging auth is local to the staging Postgres. A QA session is an
+ * `auth_session` row plus its opaque `cm_auth.session_token` cookie — the
+ * same row the production verifier reads. No hosted Auth Admin API, no
+ * magic-link URL, and no token minted from a secret.
  *
- * Secret-key boundary: read ONLY from the server-side `SUPABASE_SECRET_KEY`
- * env var (legacy `SUPABASE_SERVICE_ROLE_KEY` accepted, via the shared
- * `supabase-env.mjs` core). It travels in Admin-API request headers only and
- * must never reach a prompt, browser page, or client bundle — the returned
- * session carries the user id, the email, and the magic-link URL, never the
- * key.
+ * Boundary: `STAGING_DATABASE_URL` is read ONLY in the runner's Node process.
+ * It never reaches a prompt, a page, or the client bundle. The returned
+ * object carries the user id, email, token (the cookie value), and cookie
+ * name — never the connection string.
  */
 
-import { assertAllowedUrl } from "./allowlist.mjs";
+import { createHash, randomUUID } from "node:crypto";
+import pg from "pg";
+
 import { AGENT_QA_REGULAR_EMAIL, buildFreshEmail, isProtectedPersona } from "./personas.mjs";
-import { resolveSupabaseEnvCore } from "./supabase-env.mjs";
+import { resolveAgentQaAuthEnv } from "./auth-env.mjs";
 
-/** Default `redirect_to` for magic links: the real staging callback route. */
-export const AGENT_QA_MAGIC_LINK_REDIRECT = "https://staging.cafemood.app/auth/callback";
+/** Cookie name for an HTTPS deployment (`__Secure-` prefix). */
+export const AGENT_QA_SECURE_COOKIE = "__Secure-cm_auth.session_token";
+export const AGENT_QA_COOKIE = "cm_auth.session_token";
 
 /**
- * Resolve the agent-QA Supabase env contract (shared core, agent-QA label).
+ * Cookie name the staging deployment writes. Staging is HTTPS, so production
+ * sessions are `__Secure-` prefixed; a local run may override the base URL.
  *
- * @param {Record<string, string | undefined>} [env] env source (default: process.env)
+ * @param {Record<string, string | undefined>} [env]
  */
-export function resolveAgentQaSupabaseEnv(env = process.env) {
-  return resolveSupabaseEnvCore(env, "Agent-QA Supabase");
+export function agentQaCookieName(env = process.env) {
+  const base = env.BETTER_AUTH_URL ?? env.NEXT_PUBLIC_SITE_URL ?? "";
+  return base.startsWith("https://") ? AGENT_QA_SECURE_COOKIE : AGENT_QA_COOKIE;
+}
+
+/** Stable UUID from an address, so the regular persona keeps one identity. */
+function uuidFromEmail(email) {
+  const hex = createHash("sha256").update(email.toLowerCase()).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+function displayNameFromEmail(email) {
+  return email.split("@")[0].slice(0, 120);
 }
 
 /**
- * @param {string} op operation name for error messages
- * @param {number} status HTTP status
- * @param {string} body response body (truncated)
- */
-function sessionError(op, status, body) {
-  return new Error(`Agent-QA session ${op} failed (HTTP ${status}): ${body.slice(0, 500)}`);
-}
-
-/**
- * @param {Response} res fetch response
- * @param {string} op operation name
- * @returns {Promise<never>}
- */
-async function readFailure(res, op) {
-  const body = await res.text().catch(() => "");
-  throw sessionError(op, res.status, body);
-}
-
-/**
- * Legacy `service_role` / `anon` keys are JWTs; the new publishable/secret
- * keys are opaque tokens. The platform parses a `Bearer` token as a JWT and
- * rejects a non-JWT value with `Invalid JWT` (BRAWUKA-950), so the Bearer copy
- * exists only for the legacy shape.
+ * Ensure an `auth_user` row exists and return its id.
  *
- * @param {string} key Supabase API key
+ * @param {import("pg").Client} client
+ * @param {string} email
+ * @param {{ userId?: string, name?: string }} [options]
+ * @returns {Promise<string>}
  */
-function isJwtKey(key) {
-  return key.startsWith("eyJ");
-}
-
-/**
- * Admin-API request headers. The key always travels in `apikey`; only a legacy
- * JWT key is repeated as `authorization: Bearer`.
- *
- * @param {string} secretKey server-side key (headers only)
- * @param {{ json?: boolean }} [opts] `json` adds the JSON content type (default true)
- */
-export function adminHeaders(secretKey, { json = true } = {}) {
-  return {
-    apikey: secretKey,
-    ...(json ? { "content-type": "application/json" } : {}),
-    ...(isJwtKey(secretKey) ? { authorization: `Bearer ${secretKey}` } : {}),
-  };
-}
-
-/**
- * Create a test user through the Auth Admin API (`email_confirm: true`, no
- * password — the magic-link flow needs none and unsent secrets stay unmade).
- *
- * @param {{ supabaseUrl: string, publishableKey: string, secretKey: string }} resolved resolved env
- * @param {string} email test-user email (a persona address)
- * @param {{ fetchImpl?: typeof fetch, password?: string }} [opts]
- * @returns {Promise<string>} the new user id
- */
-export async function createAgentQaUser(resolved, email, { fetchImpl = globalThis.fetch, password } = {}) {
-  const res = await fetchImpl(`${resolved.supabaseUrl}/auth/v1/admin/users`, {
-    method: "POST",
-    headers: adminHeaders(resolved.secretKey),
-    body: JSON.stringify({
-      email,
-      email_confirm: true,
-      ...(password === undefined ? {} : { password }),
-    }),
-  });
-  if (!res.ok) await readFailure(res, "create user");
-  const data = await res.json();
-  const userId = data?.user?.id ?? data?.id;
-  if (!userId) throw new Error("Agent-QA session create user returned no user id.");
-  return userId;
-}
-
-/**
- * Delete a test user through the Auth Admin API. A 404 (already deleted)
- * resolves so cleanup stays green on double runs. Refuses the persistent
- * regular persona — that identity is never deleted by this scaffold.
- *
- * `email` is required (no blind delete by id): the persona guard runs on
- * every call, so omitting it throws instead of deleting around the guard.
- *
- * @param {{ supabaseUrl: string, publishableKey: string, secretKey: string }} resolved resolved env
- * @param {string} userId user id to delete
- * @param {{ fetchImpl?: typeof fetch, email: string }} opts
- */
-export async function deleteAgentQaUser(resolved, userId, { fetchImpl = globalThis.fetch, email } = {}) {
-  if (typeof email !== "string" || email === "") {
-    throw new Error(
-      "Agent-QA session delete needs the user's email so the persistent-persona guard can run; refusing blind delete by id.",
+async function ensureAuthUser(client, email, { userId, name } = {}) {
+  const normalized = email.trim().toLowerCase();
+  if (userId) {
+    await client.query(
+      `insert into auth_user (id, name, email, email_verified)
+       values ($1, $2, $3, true)
+       on conflict (id) do update set name = excluded.name, email = excluded.email`,
+      [userId, name ?? displayNameFromEmail(normalized), normalized],
     );
+    return userId;
   }
-  if (isProtectedPersona(email)) {
-    throw new Error(
-      `Agent-QA session refuses to delete the persistent persona (${AGENT_QA_REGULAR_EMAIL}); delete only fresh-persona users.`,
-    );
-  }
-  const res = await fetchImpl(
-    `${resolved.supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(userId)}`,
-    {
-      method: "DELETE",
-      headers: adminHeaders(resolved.secretKey, { json: false }),
-    },
+  const existing = await client.query("select id from auth_user where email = $1", [normalized]);
+  if (existing.rows[0]?.id) return existing.rows[0].id;
+  const id = uuidFromEmail(normalized);
+  await client.query(
+    `insert into auth_user (id, name, email, email_verified)
+     values ($1, $2, $3, true)
+     on conflict (email) do update set name = excluded.name`,
+    [id, name ?? displayNameFromEmail(normalized), normalized],
   );
-  if (res.status === 404) return;
-  if (!res.ok) await readFailure(res, "delete user");
+  return id;
 }
 
 /**
- * Mint a magic link through `auth.admin.generateLink` and return the URL for
- * browser navigation through the real `/auth/callback`. The URL carries a
- * one-time token, never the secret key.
+ * Mint one session row.
  *
- * @param {{ supabaseUrl: string, publishableKey: string, secretKey: string }} resolved resolved env
- * @param {string} email test-user email
- * @param {{ fetchImpl?: typeof fetch, redirectTo?: string }} [opts]
- * @returns {Promise<string>} the magic-link URL
+ * @param {{ databaseUrl: string }} resolved
+ * @param {{ email: string, userId?: string, name?: string, ttlSeconds?: number }} input
+ * @returns {Promise<{ userId: string, email: string, token: string, cookieName: string }>}
  */
-export async function generateAgentQaMagicLink(
+export async function mintAgentQaSession(
   resolved,
-  email,
-  { fetchImpl = globalThis.fetch, redirectTo = AGENT_QA_MAGIC_LINK_REDIRECT } = {},
+  { email, userId, name, ttlSeconds = 3600 },
 ) {
-  assertAllowedUrl(redirectTo);
-  const res = await fetchImpl(`${resolved.supabaseUrl}/auth/v1/admin/generate_link`, {
-    method: "POST",
-    headers: adminHeaders(resolved.secretKey),
-    body: JSON.stringify({ type: "magiclink", email, options: { redirect_to: redirectTo } }),
-  });
-  if (!res.ok) await readFailure(res, "generate magic link");
-  const data = await res.json();
-  const actionLink = data?.properties?.action_link ?? data?.action_link;
-  if (typeof actionLink !== "string" || actionLink === "") {
-    throw new Error("Agent-QA session generate magic link returned no action link.");
+  const client = new pg.Client({ connectionString: resolved.databaseUrl });
+  await client.connect();
+  try {
+    const normalized = email.trim().toLowerCase();
+    const id = await ensureAuthUser(client, normalized, { userId, name });
+    const token = randomUUID();
+    await client.query(
+      `insert into auth_session (id, expires_at, token, user_id)
+       values ($1, now() + ($2 || ' seconds')::interval, $3, $4)`,
+      [randomUUID(), String(ttlSeconds), token, id],
+    );
+    return { userId: id, email: normalized, token, cookieName: agentQaCookieName() };
+  } finally {
+    await client.end();
   }
-  return actionLink;
 }
 
 /**
- * Bootstrap a per-run fresh-persona session: create the user, mint its magic
- * link. A link failure best-effort deletes the orphan user (mirroring
- * `createStagingTestSession`) without masking the original error.
+ * Delete one session (idempotent) and optionally the user it belongs to.
  *
- * @param {{ supabaseUrl: string, publishableKey: string, secretKey: string }} resolved resolved env
- * @param {string} runId run identifier (owns the fresh persona email)
- * @param {{ fetchImpl?: typeof fetch, redirectTo?: string }} [opts]
- * @returns {Promise<{ userId: string, email: string, magicLinkUrl: string, dispose: () => Promise<void> }>}
+ * @param {{ databaseUrl: string }} resolved
+ * @param {{ token: string, userId?: string, deleteUser?: boolean }} input
  */
-export async function bootstrapAgentQaFreshSession(resolved, runId, opts = {}) {
-  const { fetchImpl = globalThis.fetch } = opts;
-  const email = buildFreshEmail(runId);
-  const userId = await createAgentQaUser(resolved, email, { fetchImpl });
-  let magicLinkUrl;
+export async function deleteAgentQaSession(resolved, { token, userId, deleteUser = false }) {
+  const client = new pg.Client({ connectionString: resolved.databaseUrl });
+  await client.connect();
   try {
-    magicLinkUrl = await generateAgentQaMagicLink(resolved, email, opts);
-  } catch (linkError) {
-    await deleteAgentQaUser(resolved, userId, { fetchImpl, email }).catch(() => {});
-    throw linkError;
+    await client.query("delete from auth_session where token = $1", [token]);
+    if (deleteUser && userId) {
+      await client.query("delete from auth_user where id = $1", [userId]);
+    }
+  } finally {
+    await client.end();
   }
+}
+
+/**
+ * Bootstrap a per-run fresh-persona session.
+ *
+ * @param {{ databaseUrl: string }} resolved
+ * @param {string} runId run identifier (owns the fresh persona email)
+ * @returns {Promise<{ userId: string, email: string, token: string, cookieName: string, dispose: () => Promise<void> }>}
+ */
+export async function bootstrapAgentQaFreshSession(resolved, runId) {
+  const email = buildFreshEmail(runId);
+  const session = await mintAgentQaSession(resolved, { email });
   return {
-    userId,
-    email,
-    magicLinkUrl,
-    dispose: () => deleteAgentQaUser(resolved, userId, { fetchImpl, email }),
+    ...session,
+    dispose: () =>
+      deleteAgentQaSession(resolved, {
+        token: session.token,
+        userId: session.userId,
+        deleteUser: !isProtectedPersona(email),
+      }),
   };
 }
+
+/**
+ * Mint the persistent regular persona session (never deleted by cleanup).
+ *
+ * @param {{ databaseUrl: string }} resolved
+ * @returns {Promise<{ userId: string, email: string, token: string, cookieName: string }>}
+ */
+export async function mintRegularPersonaSession(resolved) {
+  return mintAgentQaSession(resolved, { email: AGENT_QA_REGULAR_EMAIL });
+}
+
+export { resolveAgentQaAuthEnv };

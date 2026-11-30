@@ -88,10 +88,8 @@ function appendQuery(url: string, query?: HttpRequestOptions["query"]): string {
 /**
  * Build a canonical route-handler `NextRequest`: absolute localhost origin URL,
  * `Origin: http://localhost:3000` (satisfies `requireSameOrigin`), JSON
- * content type for bodied methods, and a `Bearer <fakeJwt>` authorization
- * header carrying the simulated identity for debuggability. The identity
- * `getCurrentUser()` resolves to is programmed via `setCurrentTestUser`
- * (the mock seam); the header documents which user the request belongs to.
+ * and JSON content type for bodied methods. The identity `getCurrentUser()`
+ * resolves to is programmed via `setCurrentTestUser` (the mock seam).
  * `NextRequest extends Request`, so both `Request`- and `NextRequest`-typed
  * route handlers accept the built requests.
  */
@@ -160,7 +158,6 @@ export class ApiClient {
     if (session) {
       // Document the simulated identity on the wire; the mock seam above is
       // what getCurrentUser() actually resolves.
-      request.headers.set("authorization", `Bearer ${session.jwt}`);
     }
     return request;
   }
@@ -249,8 +246,7 @@ export interface HttpTestUsers {
 /**
  * Four deterministic lifecycle users: A/B/C create cafes in different
  * cities, D is the independent visitor used for full-data reconciliation.
- * All ids are fixed UUIDs so test output stays self-describing; each user
- * carries a `fakeJwt`-shaped token for its id.
+ * All ids are fixed UUIDs so test output stays self-describing.
  */
 export function createHttpTestUsers(): HttpTestUsers {
   const userA = createTestSessionUser({

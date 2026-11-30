@@ -17,8 +17,8 @@
  * (`web/.e2e-artifacts/beta-gate/`). The allowlist row this script writes is
  * removed on exit, so the run is idempotent and leaves no fixture behind.
  *
- * Env: DATABASE_URL, E2E_SUPABASE_URL, E2E_SUPABASE_PUBLISHABLE_KEY,
- * E2E_BASE_URL (reuse a running gated server instead of spawning one).
+ * Env: DATABASE_URL, BETTER_AUTH_URL, BETTER_AUTH_SECRET, E2E_BASE_URL
+ * (reuse a running gated server instead of spawning one).
  */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -39,8 +39,6 @@ import { stubOpenFreeMap } from "./lib/tile-stubs.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dbUrl = process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
-const supabaseUrl = process.env.E2E_SUPABASE_URL ?? "http://127.0.0.1:54321";
-const supabaseAnonKey = process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? "e2e-anon-key";
 const SLUG = "beta-gate";
 
 /** The address the operator CLI would have invited; deleted on exit. */
@@ -55,12 +53,16 @@ let server = null;
 let browser = null;
 let dbClient = null;
 
-async function reachable(url) {
+async function postgresReachable(connectionString) {
+  const probe = new pg.Client({ connectionString });
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
-    return res.ok;
+    await probe.connect();
+    await probe.query("select 1");
+    return true;
   } catch {
     return false;
+  } finally {
+    await probe.end().catch(() => {});
   }
 }
 
@@ -158,8 +160,8 @@ async function anonymous() {
 }
 
 async function withMintedSession(email, userId, viewport, locale) {
-  const minted = await mintSession(supabaseUrl, userId, email);
-  if (!minted) throw new Error(`supabase-mock unreachable at ${supabaseUrl}`);
+  const minted = await mintSession(dbUrl, userId, email);
+  if (!minted) throw new Error(`E2E database unreachable at ${dbUrl}`);
   const context = await newContext(viewport, locale);
   await context.addCookies([{ name: minted.name, value: minted.value, url: base }]);
   return { context, cookieName: minted.name };
@@ -226,8 +228,8 @@ async function main() {
   if (!process.env.E2E_BASE_URL && !existsSync(join(root, ".next", "BUILD_ID"))) {
     throw new Error("No production build in web/.next — run `npm run build` first.");
   }
-  if (!(await reachable(`${supabaseUrl}/auth/v1/health`))) {
-    throw new Error(`supabase-mock is not reachable at ${supabaseUrl} (docker compose up -d --wait supabase-mock)`);
+  if (!(await postgresReachable(dbUrl))) {
+    throw new Error(`E2E database is not reachable at ${dbUrl}`);
   }
   clearGateArtifacts(SLUG);
   await seedAllowlist();
@@ -243,8 +245,9 @@ async function main() {
       stdio: "ignore",
       env: {
         DATABASE_URL: dbUrl,
-        NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
-        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: supabaseAnonKey,
+        BETTER_AUTH_URL: `http://127.0.0.1:${port}`,
+        BETTER_AUTH_SECRET:
+          process.env.BETTER_AUTH_SECRET ?? "coffeemode-e2e-secret-0123456789abcdef",
         // The subject of this suite: the released build's own default.
         BETA_MODE: "1",
       },

@@ -216,7 +216,7 @@ Postgres/PostGIS. Pinned by `web/tests/helpers/mocks.test.ts`.
   `jwt` is the `fakeJwt` HS256 shape decoding to `sub === id`. Profile
   rows stay with the caller's seeder; suites program `getCurrentUser` to the
   id via inline `vi.mock("@/lib/auth/get-user", …)`.
-  Real Supabase Auth is never contacted.
+  The hosted Supabase project is retired; sessions are real `auth_session` rows in the test database.
 
 ## Data/API/UI behavior when relevant
 

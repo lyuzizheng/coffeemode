@@ -1,11 +1,9 @@
 /**
  * Check-in submit flow gate (BRAWUKA-121, artifact §8 e2e coverage).
  *
- * Signs in for real against the supabase-mock (compose service, :54321):
- * `/auth/v1/token` accepts any credentials and returns a fake JWT the app's
- * server session check validates via `/auth/v1/user`. The session cookie is
- * the @supabase/ssr `base64-`-prefixed JSON shape (`sb-<host>-auth-token`).
- * Everything else — drawer open, overall slider, submit, success card,
+ * Signs in for real against the seeded E2E database: the session cookie is
+ * an opaque `cm_auth.session_token` cookie plus its `auth_session` row, and
+ * the app's server session check reads that row. Everything else — drawer open, overall slider, submit, success card,
  * auto-close, toast, and the feed's `cafe-checkins` refetch — runs against
  * the real standalone build and the seeded cafe page. The POST hits the real
  * API and writes to the test database (fixture cleanup removes it).
@@ -17,7 +15,7 @@
  */
 
 import { DRAWER_DIALOG_SELECTOR, assert, shot } from "./gate-assert.mjs";
-import { assertSessionLanded, mintSession } from "./e2e-session.mjs";
+import { assertSessionLanded, e2eDatabaseUrl, mintSession } from "./e2e-session.mjs";
 import { clearGateArtifacts, withGateContext } from "./e2e-artifacts.mjs";
 
 /**
@@ -71,19 +69,19 @@ export async function runCheckinSubmitGate({
   createContext,
   attachErrorCollector,
 }) {
-  const supabaseUrl = process.env.E2E_SUPABASE_URL ?? "http://127.0.0.1:54321";
-  // Clear before the mock-miss skip below, so a skipped run never presents
+  const dbUrl = e2eDatabaseUrl();
+  // Clear before the DB-miss skip below, so a skipped run never presents
   // a previous run's directory as fresh output (the suite wipe covers the rest).
   clearGateArtifacts("checkin-submit");
-  const sessionCookie = await mintSession(supabaseUrl, userId);
+  const sessionCookie = await mintSession(dbUrl, userId);
   if (!sessionCookie) {
-    // CI must never mask a red gate behind a warn — the compose step makes
-    // the mock reachable, so a miss there is a real failure.
+    // CI must never mask a red gate behind a warn — the seeded database is
+    // provisioned before the suite, so a miss there is a real failure.
     if (process.env.CI) {
-      throw new Error(`${label}: supabase-mock unreachable at ${supabaseUrl}`);
+      throw new Error(`${label}: E2E database unreachable at ${dbUrl}`);
     }
     console.warn(
-      `[E2E] SKIP ${label}: supabase-mock unreachable at ${supabaseUrl} — start it with \`docker compose up -d supabase-mock\``,
+      `[E2E] SKIP ${label}: E2E database unreachable at ${dbUrl} — set DATABASE_URL to a seeded E2E database`,
     );
     return;
   }
@@ -99,10 +97,10 @@ export async function runCheckinSubmitGate({
     { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
     async (context, consoleLines) => {
       await context.addCookies([{ ...sessionCookie, url: base }]);
-      // Fail fast when the cookie name derived from E2E_SUPABASE_URL does not
+      // Fail fast when the cookie name derived from E2E_DATABASE_URL does not
       // match the app's session read — otherwise the gate runs anonymously
       // and fails late at an unrelated assertion.
-      await assertSessionLanded({ base, supabaseUrl, request: context.request, label });
+      await assertSessionLanded({ base, dbUrl, request: context.request, label });
 
       const page = await context.newPage();
       const checkErrors = attachErrorCollector(

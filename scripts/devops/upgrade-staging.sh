@@ -7,7 +7,7 @@
 # Orchestrates automated, safe staging releases:
 #   1. Pre-flight migration safety check
 #   2. Pre-migration database snapshot via ./backup.sh --env staging
-#   3. Database schema migration execution over DIRECT_URL (Supabase session/direct)
+#   3. Database schema migration execution over DIRECT_URL (session/direct)
 #   4. Staging Next.js image rebuild and rolling restart (Dokploy webhook / compose)
 #   5. Automated post-deploy smoke test verification
 #

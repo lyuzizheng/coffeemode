@@ -10,7 +10,7 @@
  *     with a reason instead of pretending to delete. Auth users are swept
  *     via `planUserSweep` (age-gated fresh-persona only, regular persona and
  *     foreign addresses never qualify) and deleted by the caller through
- *     `session.mjs`'s `deleteAgentQaUser` Admin-API call — this module never
+ *     `session.mjs`'s session/user delete — this module never
  *     touches the `service_role` key.
  *   - Sweep: delete `agent-qa-fresh-*` users (and, via their ledgers,
  *     orphaned entities) older than N days. The persistent

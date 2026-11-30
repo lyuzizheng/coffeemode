@@ -1,4 +1,4 @@
-# CafeMood local dev stack — Postgres (PostGIS) + MinIO (R2) + Workers (D1/KV + R2) + Supabase auth mock.
+# CafeMood local dev stack — Postgres (PostGIS, application + Better Auth) + MinIO (R2) + Workers (D1/KV + R2).
 #
 # Full local kit (S2 testkit-compose-mocks):
 #   postgres      — PostGIS 16, real migrations 0001-0008 + PostGIS triggers
@@ -6,13 +6,12 @@
 #   minio-init    — one-shot bucket creation (mirrors public R2)
 #   miniflare-poi — poi-service Worker under workerd/miniflare: D1 poi-store + KV poi-cache
 #   miniflare-image — image-service Worker under workerd: R2 presign -> MinIO
-#   supabase-mock — lightweight local Supabase Auth (GoTrue) stand-in on :54321
-#                   (tiny Node http server returning fake JWTs; see scripts/supabase-mock.mjs)
-#                   Alternative: `supabase start` (Supabase CLI) on :54321 — the compose mock
-#                   intentionally uses the same host port so web/.env.example is identical.
+# Auth is the standalone `auth-service/` package (Better Auth), not a compose
+# service: it stores `auth_*` rows in this same Postgres (ADR-0011) and is
+# started with `npm start` in `auth-service/` (see docs/agent/local-dev-stack.md).
 #
 # Usage (single command brings all):
-#   docker compose up -d --wait          # starts postgres+minio+workers+mock, waits for health
+#   docker compose up -d --wait          # starts postgres+minio+workers, waits for health
 #   docker compose run --rm minio-init   # create the local bucket after MinIO is ready (also runs automatically via depends)
 #   cd web && npm run db:migrate         # apply web/db/migrations/* against postgres
 #   cd web && npm run test:integration   # real-DB integration suite (RUN_INTEGRATION=1)
@@ -23,7 +22,6 @@
 #   MinIO console  http://localhost:9001
 #   POI worker     http://localhost:8787  (compose service miniflare-poi, internal http://miniflare-poi:8787)
 #   Image worker   http://localhost:8788  (compose service miniflare-image, internal http://miniflare-image:8788)
-#   Supabase mock  http://localhost:54321 (compose service supabase-mock, internal http://supabase-mock:54321)
 #   Hosts are bound to 127.0.0.1 only — no LAN exposure.
 
 services:
@@ -178,36 +176,6 @@ services:
       timeout: 3s
       retries: 30
       start_period: 15s
-
-  # Lightweight Supabase Auth (GoTrue) mock. A tiny Node http server that
-  # issues unsigned fake JWTs for local tests — no real Supabase project
-  # needed. Same shape as the helper in web/tests/helpers/auth.ts (fakeJwt),
-  # so integration tests and manual flows can inject a user without credentials.
-  # Uses the same host port as `supabase start` (54321) so web/.env.example
-  # works for either the mock or the real Supabase CLI emulator.
-  # To use the real emulator instead: `supabase start` and stop this service
-  # (docker compose stop supabase-mock).
-  supabase-mock:
-    image: node:22-alpine
-    working_dir: /workspace
-    volumes:
-      - ./scripts/supabase-mock.mjs:/workspace/scripts/supabase-mock.mjs:ro
-      - ./scripts/fake-jwt.mjs:/workspace/scripts/fake-jwt.mjs:ro
-    environment:
-      HOST: 0.0.0.0
-    ports:
-      - "127.0.0.1:54321:54321"
-    command: >
-      sh -c "
-        apk add --no-cache curl wget >/dev/null 2>&1 || true;
-        node scripts/supabase-mock.mjs
-      "
-    healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:54321/auth/v1/health || curl -f http://127.0.0.1:54321/auth/v1/health || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-      start_period: 5s
 
 volumes:
   postgres-data:

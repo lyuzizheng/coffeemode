@@ -1,15 +1,12 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import { apiError } from "@/lib/api/response";
 import { apiRoute } from "@/lib/api/route";
 import { LAUNCH_CITIES } from "@/lib/cities";
 import { resolveLocatedCity } from "@/lib/onboarding";
 import { deleteAccount, getProfile, getUserStats, updateProfile } from "@/lib/db/profile";
 import { parseProfilePatch, type ProfilePatch } from "@/lib/validation/profile";
-import { createSupabaseServerClient } from "@/lib/auth/supabase-server";
-import { resolveSupabaseSecretKey, resolveSupabaseUrl } from "@/lib/auth/supabase-env";
 import { readJsonBody } from "@/lib/api/guard";
-import { logError } from "@/lib/observability/server-log";
+import { expireSessionCookies } from "@/lib/beta/session-cookies";
 
 export const GET = apiRoute(
   { bucket: "profile-read", auth: "required", route: "GET /api/profile" },
@@ -121,46 +118,21 @@ export const PATCH = apiRoute(
 
 /**
  * DELETE /api/profile (BRAWUKA-504, DG149): permanent account teardown.
- * The DB transaction soft-deletes check-ins (DG146 semantics), hands
- * created cafes to the service account, and removes likes, navigations,
- * upload intents, and the profile row. The Supabase auth user is then
- * deleted via the admin API when SUPABASE_SECRET_KEY (legacy
- * SUPABASE_SERVICE_ROLE_KEY) is configured;
- * without it the session is still signed out and the app-level account is
- * gone (a re-login would start a fresh profile — acceptable degradation,
- * flagged in spec 0004 DG149).
+ * One transaction soft-deletes check-ins (DG146 semantics), hands created
+ * cafes to the service account, removes likes, navigations, upload intents,
+ * and the profile row, then deletes `auth_user` (cascading sessions and
+ * provider accounts). Auth and app data share one database since
+ * BRAWUKA-1082, so a half-deleted account is not representable.
+ *
+ * The response expires the session and viewer cookies even if the cascade
+ * already removed the row — the browser must stop presenting a dead session.
  */
 export const DELETE = apiRoute(
   { bucket: "profile-write", auth: "required", origin: true, route: "DELETE /api/profile" },
-  async (_request, ctx) => {
+  async (request, ctx) => {
     const result = await deleteAccount(ctx.user.id);
-
-    // Auth-side teardown, best-effort after the data commit: the admin
-    // delete needs the server-side secret key (BRAWUKA-950); sign-out clears
-    // the session cookies either way so the deleted account can't keep browsing.
-    const secretKey = resolveSupabaseSecretKey();
-    const supabaseUrl = resolveSupabaseUrl();
-    if (secretKey && supabaseUrl) {
-      try {
-        const admin = createClient(supabaseUrl, secretKey, {
-          auth: { autoRefreshToken: false, persistSession: false },
-        });
-        const { error } = await admin.auth.admin.deleteUser(ctx.user.id);
-        if (error) {
-          logError({ route: ctx.route, requestId: ctx.requestId, error, status: 502 });
-        }
-      } catch (error) {
-        logError({ route: ctx.route, requestId: ctx.requestId, error, status: 502 });
-      }
-    }
-
-    try {
-      const supabase = await createSupabaseServerClient();
-      await supabase.auth.signOut();
-    } catch (error) {
-      logError({ route: ctx.route, requestId: ctx.requestId, error, status: 500 });
-    }
-
-    return NextResponse.json(result);
+    const response = NextResponse.json(result);
+    expireSessionCookies(request, response);
+    return response;
   },
 );

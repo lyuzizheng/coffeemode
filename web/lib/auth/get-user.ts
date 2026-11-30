@@ -1,38 +1,41 @@
-import { logError } from "@/lib/observability/server-log";
 import "server-only";
 
-import type { User } from "@supabase/supabase-js";
+import { headers } from "next/headers";
 
-import { createSupabaseServerClient, isAuthConfigured } from "./supabase-server";
+import { logError } from "@/lib/observability/server-log";
+import { canVerifySessions } from "./env";
+import { findLiveSession, sessionTokenFromCookieHeader } from "./session-store";
+import { toSessionUser, type SessionUser } from "./session-user";
 
-/**
- * The session-user fields callers may rely on. `supabase.auth.getUser()`
- * returns the full `User` at runtime; the typed contract is the subset
- * consumers use — `id` for identity, `email`/`user_metadata` for
- * `profileFromUser` display-name fallbacks (BRAWUKA-578: stripping them
- * collapsed every initial to "A nomad" → "A").
- */
-export type SessionUser = Pick<User, "id"> &
-  Partial<Pick<User, "email" | "user_metadata">>;
+export type { SessionUser } from "./session-user";
+export { toSessionUser } from "./session-user";
 
 /**
- * Returns the currently signed-in session user, or null when auth is not
- * configured or there is no active session.
+ * Returns the currently signed-in session user, or null when the request has
+ * no live session.
  *
- * Use this in route handlers and server actions that need a lightweight session
- * check without touching the database.
+ * Verification is one indexed read of the shared `auth_session` row; the auth
+ * service does not need to be reachable for a read path. Because the row is
+ * read on every call (no cookie cache), a revoked session is refused on the
+ * next request (BRAWUKA-970).
  */
 export async function getCurrentUser(): Promise<SessionUser | null> {
-  if (!isAuthConfigured()) return null;
+  if (!canVerifySessions()) return null;
   try {
-    const supabase = await createSupabaseServerClient();
-    const { data, error } = await supabase.auth.getUser();
-    if (error || !data.user) return null;
-    return data.user;
+    const token = sessionTokenFromCookieHeader((await headers()).get("cookie"));
+    if (!token) return null;
+    const session = await findLiveSession(token);
+    if (!session) return null;
+    return toSessionUser({
+      id: session.userId,
+      email: session.email,
+      name: session.name,
+      image: session.image,
+    });
   } catch (e) {
-    // Network blips or Supabase outages should not crash public API routes.
-    // Route handlers treat a null user as an unauthenticated caller and
-    // continue with rate-limited anonymous behavior.
+    // Database blips must not crash public API routes. Route handlers treat a
+    // null user as an unauthenticated caller and continue with rate-limited
+    // anonymous behavior.
     logError({ route: "getCurrentUser", error: e });
     return null;
   }

@@ -58,7 +58,7 @@ describe("Staging journey runner — CLI contracts", () => {
     const out = sh(`bash "${RUNNER}" --suite journey --dry-run`, {
       STAGING_DATABASE_URL: "postgres://staging.invalid:5432/staging",
     });
-    expect(out).toContain("setup-supabase.mjs");
+    expect(out).toContain("auth_* table check");
     expect(out).toContain("npm run test:integration:journey");
     expect(out).toContain("cleanup-stale-test-dbs.mjs --apply");
   });
@@ -99,7 +99,7 @@ describe("Staging journey runner — CLI contracts", () => {
 
   it("refuses the :6543 pooler (CREATE DATABASE cannot run through it)", () => {
     shFails(`bash "${RUNNER}" --suite journey --dry-run`, {
-      STAGING_DATABASE_URL: "postgres://postgres:x@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres",
+      STAGING_DATABASE_URL: "postgres://postgres:x@db.pooler.example.com:6543/postgres",
     });
   });
 });
@@ -122,7 +122,7 @@ describe("Stale test-DB sweeper — CLI contracts", () => {
 
   it("refuses a non-local host without the remote opt-in (no connection attempted)", () => {
     shFails(
-      `node "${SWEEPER}" --database-url "postgres://postgres:x@db.example.supabase.co:5432/postgres"`,
+      `node "${SWEEPER}" --database-url "postgres://postgres:x@db.example.com:5432/postgres"`,
       { ALLOW_REMOTE_INTEGRATION_DB: undefined },
     );
   });
@@ -189,7 +189,7 @@ describeIntegration("Stale test-DB sweeper — real Postgres", () => {
 
   it("--apply --only drops only the named orphan, never a bystander test DB", async () => {
     // BRAWUKA-255: an unfiltered --apply in this parallel vitest run dropped
-    // setup-supabase.test.ts's live scratch DB (supa_prov_test_* sits at zero
+    // The identity-backfill drill's live scratch DB (its own prefix sits at zero
     // backends between its execSync subprocesses). The sweep must stay scoped
     // to the orphan this suite created; the bystander simulates a sibling
     // suite's database and must survive.

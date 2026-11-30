@@ -81,7 +81,7 @@ This document establishes the canonical operational lifecycle, deployment runboo
                     │ dokploy-network :5432 │   │ dokploy-network :5432 │
                     │ (sslmode=disable)     │   │ (sslmode=disable)     │
                     └───────────────────────┘   └───────────────────────┘
-                       Supabase: STAGING Auth      Supabase: PROD Auth
+                         auth-staging                 auth-prod
 ```
 
 | Dimension | Staging Environment | Production Environment |
@@ -91,7 +91,7 @@ This document establishes the canonical operational lifecycle, deployment runboo
 | **Backend Docker Network** | `coffeemode-staging-network` | `coffeemode-prod-network` |
 | **Ingress Network** | `traefik-net` | `traefik-net` |
 | **Database** | Dokploy Postgres `db-staging` (PostGIS 16) | Dokploy Postgres `db-prod` (PostGIS 16) |
-| **Auth** | Supabase STAGING project (Auth only) | Supabase PROD project (Auth only) |
+| **Auth** | `auth-staging` container (Better Auth, reviewed digest) | `auth-prod` container (same digest) |
 | **App Connection** | `DATABASE_URL` internal (`db-staging:5432`, `sslmode=disable`) | `DATABASE_URL` internal (`db-prod:5432`, `sslmode=disable`) |
 | **Migration/Backup Connection** | `DIRECT_URL` internal (`:5432`, `sslmode=disable`) | `DIRECT_URL` internal (`:5432`, `sslmode=disable`) |
 | **WAN Database Exposure**| none — no published port, `dokploy-network` only | none — no published port, `dokploy-network` only |
@@ -165,14 +165,11 @@ Every pull request triggers GitHub Actions CI (`.github/workflows/ci.yml`) enfor
      (setup → journey suites → cleanup), per Spec 0003 §Commands:
      ```bash
      STAGING_DATABASE_URL=postgres://<host-with-CREATEDB>/coffeemode \
-       SUPABASE_URL=https://<ref>.supabase.co \
-       SUPABASE_SECRET_KEY=<key> \
        scripts/devops/run-staging-journey.sh --suite all
      ```
      In CI the `staging-journey` workflow starts a runner-local
      `postgis/postgis:16-3.4` container and points `STAGING_DATABASE_URL` at it
-     (BRAWUKA-525); the staging Supabase project is touched for auth smoke
-     checks only.
+     (BRAWUKA-525); auth rows are seeded in that same database.
      Each suite provisions isolated `{prefix}_{pid}_{uuid}` databases and
      drops them in `afterAll`; orphans from crashed runs are swept by
      `web/scripts/cleanup-stale-test-dbs.mjs --apply` (dry-run by default).
@@ -242,7 +239,7 @@ identifies its probes with the same UA.
   4. Configures Dokploy PaaS and Traefik reverse proxy on ports 80/443.
   5. Provisions Cloudflare R2 buckets (`coffeemode-images-staging`, `coffeemode-images-prod`, `coffeemode-backups`), CORS rules, and DNS records.
   6. Creates isolated bridge networks (`coffeemode-staging-network`, `coffeemode-prod-network`).
-  7. Verifies the Dokploy `postgres` services (PostGIS present) and runs migrations over `DIRECT_URL` (internal `:5432`); Supabase Auth is verified separately.
+  7. Verifies the Dokploy `postgres` services (PostGIS present) and runs migrations over `DIRECT_URL` (internal `:5432`); the `auth_*` tables are checked after migration.
   8. Seeds service account profile (`00000000-0000-4000-a000-000000000001`).
   9. Builds and deploys web containers and runs end-to-end smoke tests.
 
@@ -263,7 +260,7 @@ All operational scripts live canonically under `scripts/devops/` and are fully e
 | `backup.sh` | Atomic `pg_dump -Fc` compressed backup (server-matched client, `lib/pg-client.sh`) + config archive + R2 GFS upload | `--env`, `--type [db\|vol\|full]`, `--reason`, `--retention-days`, `--dry-run` |
 | `restore.sh` | Restores database archive as the authorized recovery role (`<ENV>_RESTORE_URL`, operator shell only), normalizes ownership, verifies PostGIS and the archive's relation baseline, dry-run and drill modes (server-matched client); `--recreate` verifies a replacement before swapping it in | `--env`, `--file`, `--download-r2`, `--drill`, `--recreate`, `--yes`, `--dry-run` |
 | `smoke-test.sh` | In-repo post-deployment automated health verification | `staging\|prod`, `--url <override>`, `--timeout <sec>`, `--cf-client-id <id>`, `--cf-client-secret <sec>` |
-| `provision-supabase.sh` | Idempotent Supabase **Auth** verification (app data lives in Dokploy Postgres, ADR-0010) | `--supabase-url`, `--verify-only`, `--dry-run` |
+| `auth-service/Dockerfile` | Standalone Better Auth image; CI publishes one digest (`AUTH_IMAGE`) consumed by both Dokploy stacks | — |
 ---
 
 ## 5. Disaster Recovery & Recovery Drill Playbook

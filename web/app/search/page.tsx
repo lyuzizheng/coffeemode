@@ -24,7 +24,7 @@ import { SearchPageView } from "./search-page-view";
 // with the canonical `/cafes/[id]` pages in search results.
 export const dynamic = "force-dynamic";
 
-// One Supabase getUser() per request, shared by metadata + body (DG13).
+// One session lookup per request, shared by metadata + body (DG13).
 const loadViewer = cache(async () => {
   try {
     return await getCurrentUser();

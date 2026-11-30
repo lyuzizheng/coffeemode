@@ -7,124 +7,56 @@ import {
   evaluateAgentQaPreconditions,
 } from "../../../scripts/agent-qa/preconditions.mjs";
 
-// BRAWUKA-955: `planRound(satisfied)` used to take a set the QA agent inferred
-// from prompt prose every round. After BRAWUKA-950 renamed the Supabase keys
-// that prose still named the retired variables, so seven journeys reported
-// `blocked (supabase-keys missing)` while the staging triple resolved fine
-// (the keepalive autopilot proved it with a 200 on `/rest/v1/cafes`).
-//
-// The contract under test: one deterministic evaluator derives the set from the
-// env through the same resolvers the runner uses, reports exact gaps by
-// variable name, and never prints a value.
+// BRAWUKA-1082: staging auth lives in the staging Postgres. The QA runner's
+// only secret-bearing input is STAGING_DATABASE_URL; the precondition
+// evaluator must name a missing variable without ever printing its value.
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const SCRIPT = path.join(REPO_ROOT, "scripts/agent-qa/preconditions.mjs");
 
-const STAGING_URL = "https://ojujmjewtbquiddswyrg.supabase.co";
+const DB_SENTINEL = "postgres://qa:secret_sentinel@staging.invalid:5432/coffeemode";
 
-const NEW_KEY_NAMES = {
-  SUPABASE_URL: STAGING_URL,
-  SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test_sentinel",
-  SUPABASE_SECRET_KEY: "sb_secret_test_sentinel",
-};
-
-const LEGACY_KEY_NAMES = {
-  SUPABASE_URL: STAGING_URL,
-  SUPABASE_ANON_KEY: "anon_test_sentinel",
-  SUPABASE_SERVICE_ROLE_KEY: "service_test_sentinel",
-};
+const AUTH_DB_ENV = { STAGING_DATABASE_URL: DB_SENTINEL };
 
 const ACCESS_PAIR = {
   CF_ACCESS_CLIENT_ID: "access-id-sentinel",
   CF_ACCESS_CLIENT_SECRET: "access-secret-sentinel",
 };
 
-const MISSING_URL = "SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL)";
-const MISSING_PUBLISHABLE =
-  "SUPABASE_PUBLISHABLE_KEY (or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY; legacy SUPABASE_ANON_KEY accepted)";
-const MISSING_SECRET =
-  "SUPABASE_SECRET_KEY (server-side only, never NEXT_PUBLIC_*; legacy SUPABASE_SERVICE_ROLE_KEY accepted)";
-
-/**
- * A hermetic env for the CLI: nothing from this machine leaks in, so a
- * developer's own staging variables cannot mask a missing contract in CI.
- */
 function cliEnv(env: Record<string, string>): NodeJS.ProcessEnv {
   return { PATH: process.env.PATH ?? "/usr/bin:/bin", NODE_ENV: "test", ...env };
 }
 
-/** The same env with one variable removed — a gap without mutating the fixture. */
-function without(env: Record<string, string>, key: string): Record<string, string> {
-  const copy = { ...env };
-  delete copy[key];
-  return copy;
-}
-
-describe("agent-QA preconditions (BRAWUKA-955)", () => {
-  describe("supabase-keys across the key-name migration", () => {
-    it("is satisfied with only the new publishable/secret names", () => {
-      const result = evaluateAgentQaPreconditions(NEW_KEY_NAMES);
-
-      expect(result.satisfied).toContain("supabase-keys");
-      expect(result.missing).not.toContain("supabase-keys");
-      expect(result.missingVariables).not.toHaveProperty("supabase-keys");
+describe("agent-QA preconditions (BRAWUKA-955 / BRAWUKA-1082)", () => {
+  describe("staging-auth-db", () => {
+    it("is satisfied when STAGING_DATABASE_URL is set", () => {
+      const result = evaluateAgentQaPreconditions(AUTH_DB_ENV);
+      expect(result.satisfied).toContain("staging-auth-db");
+      expect(result.missing).not.toContain("staging-auth-db");
     });
 
-    it("is satisfied with only the legacy anon/service_role names", () => {
-      const result = evaluateAgentQaPreconditions(LEGACY_KEY_NAMES);
-
-      expect(result.satisfied).toContain("supabase-keys");
-      expect(result.missing).not.toContain("supabase-keys");
+    it("names the variable when it is absent", () => {
+      const result = evaluateAgentQaPreconditions({});
+      expect(result.missing).toContain("staging-auth-db");
+      expect(result.missingVariables["staging-auth-db"]).toEqual(["STAGING_DATABASE_URL"]);
     });
 
-    it("is satisfied when both name sets are present", () => {
+    it("accepts DATABASE_URL as the local fallback", () => {
       const result = evaluateAgentQaPreconditions({
-        ...LEGACY_KEY_NAMES,
-        ...ACCESS_PAIR,
-        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test_sentinel",
-        SUPABASE_SECRET_KEY: "sb_secret_test_sentinel",
+        DATABASE_URL: "postgres://coffeemode:coffeemode@localhost:5432/coffeemode",
       });
-
-      expect(result.satisfied).toContain("supabase-keys");
-      expect(result.missing).toEqual([]);
-    });
-
-    it("names the URL when only it is absent", () => {
-      expect(
-        evaluateAgentQaPreconditions(without(NEW_KEY_NAMES, "SUPABASE_URL")).missingVariables[
-          "supabase-keys"
-        ],
-      ).toEqual([MISSING_URL]);
-    });
-
-    it("names the publishable key when only it is absent", () => {
-      expect(
-        evaluateAgentQaPreconditions(without(NEW_KEY_NAMES, "SUPABASE_PUBLISHABLE_KEY"))
-          .missingVariables["supabase-keys"],
-      ).toEqual([MISSING_PUBLISHABLE]);
-    });
-
-    it("names the secret key when only it is absent", () => {
-      expect(
-        evaluateAgentQaPreconditions(without(NEW_KEY_NAMES, "SUPABASE_SECRET_KEY")).missingVariables[
-          "supabase-keys"
-        ],
-      ).toEqual([MISSING_SECRET]);
+      expect(result.satisfied).toContain("staging-auth-db");
     });
   });
 
   describe("access-token", () => {
     it("is satisfied when both Access variables are set", () => {
       const result = evaluateAgentQaPreconditions(ACCESS_PAIR);
-
       expect(result.satisfied).toContain("access-token");
-      expect(result.missing).not.toContain("access-token");
     });
 
     it("names both variables when the pair is absent", () => {
       const result = evaluateAgentQaPreconditions({});
-
-      expect(result.missing).toContain("access-token");
       expect(result.missingVariables["access-token"]).toEqual([
         "CF_ACCESS_CLIENT_ID",
         "CF_ACCESS_CLIENT_SECRET",
@@ -140,16 +72,15 @@ describe("agent-QA preconditions (BRAWUKA-955)", () => {
     ];
     expect([...AGENT_QA_PRECONDITION_NAMES]).toEqual(registryNames);
 
-    const result = evaluateAgentQaPreconditions({ ...NEW_KEY_NAMES, ...ACCESS_PAIR });
+    const result = evaluateAgentQaPreconditions({ ...AUTH_DB_ENV, ...ACCESS_PAIR });
     const classified = [...result.satisfied, ...result.missing, ...result.unverified];
     expect([...classified].sort()).toEqual([...registryNames].sort());
     expect(new Set(classified).size).toBe(classified.length);
   });
 
   it("reports preconditions with no env contract as unverified, never satisfied", () => {
-    const result = evaluateAgentQaPreconditions({ ...NEW_KEY_NAMES, ...ACCESS_PAIR });
-
-    expect(result.satisfied).toEqual(["access-token", "supabase-keys"]);
+    const result = evaluateAgentQaPreconditions({ ...AUTH_DB_ENV, ...ACCESS_PAIR });
+    expect(result.satisfied).toEqual(["access-token", "staging-auth-db"]);
     expect(result.unverified).toEqual([
       "image-service-staging",
       "turnstile-present",
@@ -157,8 +88,8 @@ describe("agent-QA preconditions (BRAWUKA-955)", () => {
     ]);
   });
 
-  it("makes every supabase-keys journey runnable once the triple resolves", () => {
-    const result = evaluateAgentQaPreconditions({ ...NEW_KEY_NAMES, ...ACCESS_PAIR });
+  it("makes every auth-db journey runnable once the contract resolves", () => {
+    const result = evaluateAgentQaPreconditions({ ...AUTH_DB_ENV, ...ACCESS_PAIR });
     const { runnable, blocked } = planRound(result.satisfied);
 
     expect(runnable.map((journey) => journey.id)).toEqual([
@@ -177,34 +108,28 @@ describe("agent-QA preconditions (BRAWUKA-955)", () => {
   });
 
   describe("CLI", () => {
-    it("prints the satisfied set and never a key value", () => {
+    it("prints the satisfied set and never a value", () => {
       const stdout = execFileSync(process.execPath, [SCRIPT], {
         encoding: "utf8",
-        env: cliEnv({ ...NEW_KEY_NAMES, ...ACCESS_PAIR }),
+        env: cliEnv({ ...AUTH_DB_ENV, ...ACCESS_PAIR }),
       });
       const result = JSON.parse(stdout);
 
-      expect(result.satisfied).toEqual(["access-token", "supabase-keys"]);
+      expect(result.satisfied).toEqual(["access-token", "staging-auth-db"]);
       expect(result.missing).toEqual([]);
-      for (const sentinel of [
-        NEW_KEY_NAMES.SUPABASE_PUBLISHABLE_KEY,
-        NEW_KEY_NAMES.SUPABASE_SECRET_KEY,
-        ACCESS_PAIR.CF_ACCESS_CLIENT_ID,
-        ACCESS_PAIR.CF_ACCESS_CLIENT_SECRET,
-      ]) {
-        expect(stdout).not.toContain(sentinel);
-      }
+      expect(stdout).not.toContain(DB_SENTINEL);
+      expect(stdout).not.toContain(ACCESS_PAIR.CF_ACCESS_CLIENT_ID);
+      expect(stdout).not.toContain(ACCESS_PAIR.CF_ACCESS_CLIENT_SECRET);
     });
 
     it("reports a precise gap without failing the evaluation", () => {
       const stdout = execFileSync(process.execPath, [SCRIPT], {
         encoding: "utf8",
-        env: cliEnv(without(NEW_KEY_NAMES, "SUPABASE_SECRET_KEY")),
+        env: cliEnv(ACCESS_PAIR),
       });
       const result = JSON.parse(stdout);
-
-      expect(result.missing).toContain("supabase-keys");
-      expect(result.missingVariables["supabase-keys"]).toEqual([MISSING_SECRET]);
+      expect(result.missing).toContain("staging-auth-db");
+      expect(result.missingVariables["staging-auth-db"]).toEqual(["STAGING_DATABASE_URL"]);
     });
 
     it("prints usage with --help", () => {
@@ -212,7 +137,6 @@ describe("agent-QA preconditions (BRAWUKA-955)", () => {
         encoding: "utf8",
         env: cliEnv({}),
       });
-
       expect(stdout).toContain("planRound");
       expect(stdout).toContain("missingVariables");
     });
@@ -222,12 +146,10 @@ describe("agent-QA preconditions (BRAWUKA-955)", () => {
       try {
         execFileSync(process.execPath, [SCRIPT, "--bogus"], { encoding: "utf8", env: cliEnv({}) });
       } catch (error) {
-        // A non-zero spawn outcome surfaces as an Error carrying `status`.
         if (error instanceof Error && "status" in error && typeof error.status === "number") {
           status = error.status;
         }
       }
-
       expect(status).toBe(2);
     });
   });

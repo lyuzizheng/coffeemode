@@ -313,7 +313,7 @@ async function checkExclusions(base, captureServerOutput) {
  *   - a normal page renders 200 → line `"unknown"`, not 200;
  *   - a gone-cafe deep link renders 404 → still `"unknown"`;
  *   - the proxy-built `/?cafe=` redirect is 308 → line `308` (final);
- *   - `/auth/callback` redirects 307 from the route → `"unknown"`.
+ *   - `/auth/callback` redirects 302 to the auth-error surface → `"unknown"`.
  */
 async function checkNonApiProxyLine(base, captureServerOutput, hasDb) {
   await expectPageProxyLine(base, captureServerOutput, { path: "/privacy", client: 200 });
@@ -325,7 +325,7 @@ async function checkNonApiProxyLine(base, captureServerOutput, hasDb) {
 
   await expectPageProxyLine(base, captureServerOutput, {
     path: "/auth/callback",
-    client: 307,
+    client: 302,
     manual: true,
   });
 

@@ -127,7 +127,7 @@ stage "Step 1/4: Release Boundary Identification"
 # against that boundary is release k-1's tag. Undoing release k pairs them
 # across rows; reading both fields from one row (pre-BRAWUKA-724) restored data
 # one release older than the image it was restored under.
-# (Supabase topology: local backup dir; legacy docker volume path removed BRAWUKA-241)
+# (local backup dir; legacy docker volume path removed BRAWUKA-241)
 RELEASE_LOG="${REPO_ROOT}/backups/prod/releases.log"
 
 ROW_TAGS=()

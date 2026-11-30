@@ -4,7 +4,7 @@
  * a database's schema_migrations ledger and fail (exit 1) on any gap.
  *
  * Read-only: never applies migrations, never touches RLS. The writer is
- * web/scripts/migrate.mjs (via setup-supabase.mjs / upgrade-*.sh).
+ * web/scripts/migrate.mjs (via upgrade-*.sh / the release scripts).
  *
  * Usage:
  *   node scripts/check-migration-drift.mjs --database-url <url>

@@ -8,11 +8,11 @@
 #   1. Runs VPS hardening & Dokploy setup (via ./provision-vps.sh)
 #   2. Cloudflare edge & storage provisioning (R2 buckets, CORS, DNS)
 #   3. Docker networks (traefik-net, isolated staging & prod bridges)
-#   4. Supabase project verification (prod + staging, PostGIS present) —
-#      databases live in Supabase (BRAWUKA-241), no local postgres containers
+#   4. Environment database verification (prod + staging, PostGIS present) —
+#      databases live in Dokploy Postgres (ADR-0010), no local postgres containers
 #   5. Database schema migration bootstrapping over DIRECT_URL (session)
 #   6. Initial seed bootstrapping (CafeMood service account & base data)
-#   7. Web application container deployment behind Traefik
+#   7. Web + standalone auth container deployment behind Traefik
 #   8. Automated post-bootstrap smoke test verification
 #
 # Usage:
@@ -361,7 +361,7 @@ if [ "$DRY_RUN" = false ]; then
     ok "Network 'traefik-net' already exists."
   fi
 
-  # 2. Environment networks (no postgres data volumes: Supabase is the primary)
+  # 2. Environment networks (no postgres data volumes: the VPS Postgres is primary)
   for env in "${ENVS[@]}"; do
     NET_NAME="coffeemode-${env}-network"
     if ! docker network inspect "$NET_NAME" >/dev/null 2>&1; then
@@ -376,16 +376,16 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# STEP 4: Supabase Project Verification (no local postgres containers)
+# STEP 4: Environment Database Verification (no local postgres containers)
 #
-# Databases live in Supabase per BRAWUKA-240 D1 / decision 34a. Cold-start only
-# verifies each target Supabase project is reachable and PostGIS-enabled;
-# provisioning itself happens in the Supabase dashboard (owner) + provision-supabase.sh.
+# Databases live in Dokploy Postgres (ADR-0010/0011). Cold-start verifies each
+# target service is reachable and PostGIS-enabled; provisioning itself is the
+# Dokploy db service plus the auth container.
 # ------------------------------------------------------------------------------
-stage "Step 4/7: Supabase Project Verification"
+stage "Step 4/7: Environment Database Verification"
 
 for env in "${ENVS[@]}"; do
-  log "Verifying Supabase ${env} project connectivity..."
+  log "Verifying ${env} database connectivity..."
   ENV_DIRECT_URL=""
   if ! ENV_DIRECT_URL="$(scoped_session_url "$env")"; then
     ENV_DIRECT_URL=""
@@ -397,17 +397,17 @@ for env in "${ENVS[@]}"; do
       exit 1
     fi
     if ! command -v psql >/dev/null 2>&1; then
-      error "psql not found in PATH. Install postgresql-client to verify Supabase projects."
+      error "psql not found in PATH. Install postgresql-client to verify the environment database."
       exit 1
     fi
     POSTGIS_CHECK="$(psql "$ENV_DIRECT_URL" -t -c "SELECT PostGIS_Version();" 2>/dev/null | tr -d '[:space:]' || echo "")"
     if [[ -z "$POSTGIS_CHECK" ]]; then
-      error "Supabase ${env} project unreachable or PostGIS missing."
+      error "${env} database unreachable or PostGIS missing."
       exit 1
     fi
-    ok "Supabase ${env} project verified (PostGIS ${POSTGIS_CHECK})."
+    ok "${env} database verified (PostGIS ${POSTGIS_CHECK})."
   else
-    ok "[DRY-RUN] Supabase ${env} project verification simulated."
+    ok "[DRY-RUN] ${env} database verification simulated."
   fi
 done
 
@@ -417,7 +417,7 @@ done
 stage "Step 5/7: Database Schema Migration Bootstrapping"
 
 for env in "${ENVS[@]}"; do
-  log "Applying migrations to Supabase ${env} project..."
+  log "Applying migrations to ${env} database..."
   # DDL must run over the per-env session connection (sslmode=require).
   MIGRATION_URL=""
   if ! MIGRATION_URL="$(scoped_session_url "$env")"; then
@@ -438,7 +438,7 @@ for env in "${ENVS[@]}"; do
       cd "${REPO_ROOT}/web"
       DATABASE_URL="$MIGRATION_URL" node scripts/migrate.mjs
     )
-    ok "All migrations successfully applied to Supabase ${env}."
+    ok "All migrations successfully applied to ${env}."
   else
     ok "[DRY-RUN] Schema migrations execution simulated for ${env}."
   fi
@@ -450,7 +450,7 @@ done
 if [ "$SKIP_SEED" = false ]; then
   stage "Step 6/7: Seed Data Bootstrapping"
   for env in "${ENVS[@]}"; do
-    log "Bootstrapping service account profile and base records for Supabase ${env}..."
+    log "Bootstrapping service account profile and base records for ${env}..."
     SEED_URL=""
     if ! SEED_URL="$(scoped_session_url "$env")"; then
       SEED_URL=""
@@ -483,7 +483,7 @@ fi
 # STEP 7: Web Application Container Deployment & Verification
 # ------------------------------------------------------------------------------
 if [ "$SKIP_APP" = false ]; then
-  stage "Step 7/7: Web Application Deployment & Smoke Tests"
+  stage "Step 7/7: Web + Auth Application Deployment & Smoke Tests"
   for env in "${ENVS[@]}"; do
     log "Deploying web application for ${env}..."
     COMPOSE_FILE="${COMPOSE_DIR}/docker-compose.${env}.yml"
@@ -496,6 +496,20 @@ if [ "$SKIP_APP" = false ]; then
     if [ "$DRY_RUN" = false ]; then
       docker compose "${COMPOSE_ENV_ARGS[@]}" -f "$COMPOSE_FILE" up -d --build "web-${env}"
 
+      # Auth starts only after web: the web entrypoint runs migrations 0035, so
+      # the auth healthcheck (it reads auth_user) can pass on its first try.
+      log "Deploying auth service for ${env}..."
+      docker compose "${COMPOSE_ENV_ARGS[@]}" -f "$COMPOSE_FILE" up -d "auth-${env}"
+
+      log "Waiting for 'coffeemode-auth-${env}' readiness..."
+      AUTH_HEALTH="unknown"
+      for _ in $(seq 1 30); do
+        AUTH_HEALTH="$(docker inspect -f '{{.State.Health.Status}}' "coffeemode-auth-${env}" 2>/dev/null || echo missing)"
+        [[ "$AUTH_HEALTH" == "healthy" ]] && break
+        sleep 2
+      done
+      [[ "$AUTH_HEALTH" == "healthy" ]] || warn "coffeemode-auth-${env} health is '${AUTH_HEALTH}' — smoke will report the auth route."
+
       log "Waiting for 'coffeemode-web-${env}' readiness..."
       sleep 10
 
@@ -506,7 +520,7 @@ if [ "$SKIP_APP" = false ]; then
         }
       fi
     else
-      ok "[DRY-RUN] Deployment of 'web-${env}' and smoke test simulated."
+      ok "[DRY-RUN] Deployment of 'web-${env}' + 'auth-${env}' and smoke test simulated."
     fi
   done
 else

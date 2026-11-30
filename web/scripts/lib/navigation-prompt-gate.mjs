@@ -18,7 +18,7 @@
  */
 
 import { assert, shot } from "./gate-assert.mjs";
-import { assertSessionLanded, mintSession } from "./e2e-session.mjs";
+import { assertSessionLanded, e2eDatabaseUrl, mintSession } from "./e2e-session.mjs";
 import { clearGateArtifacts, withGateContext } from "./e2e-artifacts.mjs";
 import { E2E_USER2_ID } from "./e2e-fixtures.mjs";
 
@@ -137,15 +137,15 @@ export async function runNavigationPromptGate({
   // call sites, not here.
   void userId;
   const promptUserId = E2E_USER2_ID;
-  const supabaseUrl = process.env.E2E_SUPABASE_URL ?? "http://127.0.0.1:54321";
+  const dbUrl = e2eDatabaseUrl();
   clearGateArtifacts("navigation-prompt");
-  const sessionCookie = await mintSession(supabaseUrl, promptUserId);
+  const sessionCookie = await mintSession(dbUrl, promptUserId);
   if (!sessionCookie) {
     if (process.env.CI) {
-      throw new Error(`${label}: supabase-mock unreachable at ${supabaseUrl}`);
+      throw new Error(`${label}: E2E database unreachable at ${dbUrl}`);
     }
     console.warn(
-      `[E2E] SKIP ${label}: supabase-mock unreachable at ${supabaseUrl} — start it with \`docker compose up -d supabase-mock\``,
+      `[E2E] SKIP ${label}: E2E database unreachable at ${dbUrl} — set DATABASE_URL to a seeded E2E database`,
     );
     return;
   }
@@ -159,7 +159,7 @@ export async function runNavigationPromptGate({
     {},
     async (context, consoleLines) => {
       await context.addCookies([{ ...sessionCookie, url: base }]);
-      await assertSessionLanded({ base, supabaseUrl, request: context.request, label });
+      await assertSessionLanded({ base, dbUrl, request: context.request, label });
       await checkApiRoundTrip({ request: context.request, base, dbClient, userId: promptUserId, cafeId, label });
       return null;
     },
@@ -171,7 +171,7 @@ export async function runNavigationPromptGate({
     {},
     async (context, consoleLines) => {
       await context.addCookies([{ ...sessionCookie, url: base }]);
-      await assertSessionLanded({ base, supabaseUrl, request: context.request, label });
+      await assertSessionLanded({ base, dbUrl, request: context.request, label });
       const page = await context.newPage();
       const checkErrors = attachErrorCollector(page, label, { path: "/", status: 200 }, consoleLines);
       await checkCardAnswer({

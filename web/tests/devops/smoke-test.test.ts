@@ -32,7 +32,7 @@ const PLAINTEXT_SCHEME = "http://";
 // copy of the script inside a scratch repo tree with an empty HOME.
 const SCRATCH_SCRIPT = "repo/scripts/devops/smoke-test.sh";
 
-// Healthy canned responses for all 11 contracts, so a run that correctly
+// Healthy canned responses for all 12 contracts, so a run that correctly
 // reaches the contract stage finishes green and its exit status isolates the
 // gate decision under test. `%{http_code}` asks the stub for a status only;
 // `-I` (the security-header probe) asks for headers only; the last argument is
@@ -52,6 +52,7 @@ fi
 url="\${!#}"
 case "$url" in
   */api/health) printf '{"ok":true,"version":"stub"}' ;;
+  */api/auth/ok) printf '{"ok":true}' ;;
   */api/heartbeat) printf '{"db":"up"}' ;;
   */api/config) printf '{"banners":[]}' ;;
   */api/places/search*) printf '{"results":[]}' ;;

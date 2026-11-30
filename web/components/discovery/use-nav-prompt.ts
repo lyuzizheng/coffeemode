@@ -139,7 +139,7 @@ export function useNavPrompt({
     // per-user, so the request could only answer `{ prompt: null }` while
     // spending the anonymous cafes-read bucket on every page load. The
     // endpoint still answers such a caller with 200, never 401 — sessions
-    // hosted at Supabase (including anonymous sign-in, DG76) are authenticated
+    // sessions (including pre-login visitors, DG76) are authenticated
     // here and keep reading their real queue.
     if (!enabled || !authenticated || gone || sessionFlagRead()) return;
     let cancelled = false;

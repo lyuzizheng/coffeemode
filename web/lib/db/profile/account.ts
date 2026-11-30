@@ -25,8 +25,7 @@ import type { StoredImage } from "@/types/images";
  * semantics — work_stats recomputes, gallery entries the user sourced are
  * pulled), cafes they created hand off to the service account (orphan
  * shell semantics), likes/navigations/upload intents/profile row hard
- * delete. The Supabase auth user is removed separately by the route when
- * the service-role key is configured.
+ * delete. The auth user is removed in the same transaction (BRAWUKA-1082).
  */
 
 export interface ProfileExportBundle {
@@ -215,6 +214,10 @@ async function applyAccountDelete(
   await client.query(`delete from navigations where user_id = $1`, [userId]);
   await client.query(`delete from image_upload_intents where user_id = $1`, [userId]);
   await client.query(`delete from profiles where id = $1`, [userId]);
+  // BRAWUKA-1082: the auth rows live in the same database as the profile and
+  // are removed in the same transaction. `auth_session` and `auth_account`
+  // cascade. A legacy/test profile with no auth row is a harmless no-op.
+  await client.query(`delete from auth_user where id = $1`, [userId]);
 
   return {
     result: {

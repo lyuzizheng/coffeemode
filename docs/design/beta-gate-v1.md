@@ -165,26 +165,19 @@ generated from `beta.enabled` alone, so the flag changes which code path answers
 stays exactly as deployed. A rule that is stricter than the running app (the
 `/cafes/*` bypass over an open deployment) costs cache hits, never correctness.
 
-**Two stores, one roster** (ADR-0010 §1). Supabase Auth keeps its own user
-store; the application database keeps `beta_allowlist`. Settings the owner
-applies once per project (`docs/agent/pending-user-actions.md` §1b):
+**One database, one roster** (ADR-0011). The standalone auth service keeps
+`auth_user` / `auth_session` in the same environment Postgres as
+`beta_allowlist`, so admission and sign-in read one store:
 
-- Authentication → Providers → Email: **Allow new users to sign up OFF**.
-  Google stays enabled. With sign-ups closed, a Google identity that matches no
-  provisioned Auth user cannot create an account at all; Supabase redirects
-  the provider callback to the app with `error_code=signup_disabled`, and the
-  app answers with the refusal page instead of the generic auth error.
-- Every invited address must exist in Auth **before** its first sign-in.
-  `beta-allowlist.mjs add` provisions it through the Auth Admin API when
-  `SUPABASE_URL` + `SUPABASE_SECRET_KEY` are set; otherwise use the dashboard's
-  **Add user** with the same address. Provisioning is a precondition, never a
-  grant: the app admits only addresses that are live on the roster, so a
-  provisioned-but-uninvited account is refused on its first request.
-
-No SQL hook is installed. A Postgres hook configured for Supabase Auth runs
-inside the Auth database, which ADR-0010 separates from the application
-database — the roster would not be visible there, and one roster is the
-requirement.
+- `beta-allowlist.mjs add` writes the roster row; the first Google sign-in
+  creates the auth user. No Auth Admin API and no separate provisioning step.
+- The auth service refuses an uninvited address in `validateUserInfo` (before
+  user creation or account linking) and in `session.create.before` (before a
+  session row), so a provider callback cannot create an account that the
+  roster would refuse.
+- `beta-allowlist.mjs remove` revokes the roster row and deletes the address's
+  live sessions in one transaction; the next request presents a dead row and
+  is refused.
 
 **Feedback channel**: testers reply to the invitation address
 (`beta.inviteEmail` in `web/config/app.yaml`, the same mailbox behind the
@@ -197,20 +190,18 @@ proves the three states with mock-verified sessions; the release gate also
 wants one interactive Google round-trip per identity, because that is the path
 a real tester takes:
 
-1. Invite and provision the allowed test address — one command when the shell
-   has `DATABASE_URL`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`:
-   `beta-allowlist.mjs add … --note "…"` (prints `provisioned`).
+1. Invite the allowed test address with `beta-allowlist.mjs add … --note "…"`
+   against the deployment database. The first Google sign-in creates the auth
+   user.
 2. Anonymous browser window → `/` shows the invitation copy, and
    `/api/cafes` answers 401.
 3. Allowed account → Google sign-in lands in the product shell, and a
    `profiles` row exists for it.
 4. Uninvited account → Google sign-in lands on `/beta?denied=1`; the session
-   is already destroyed, and Supabase → Authentication → Users shows no new
-   account for that address (sign-ups are closed, so none was created). If an
-   account from an earlier open-signup period exists, delete it in the
-   dashboard — closing sign-ups blocks new creations only.
-5. Capture the three screenshots plus the Supabase Users page; those are the
-   release evidence.
+   is already destroyed, and `select 1 from auth_user where email = …` returns
+   no row — the auth service refused before user creation.
+5. Capture the three screenshots plus that `auth_user` query result; those are
+   the release evidence.
 
 Owner inputs this needs: one allowlisted address, one non-allowlisted address,
 and an interactive window (`docs/agent/pending-user-actions.md` §1b).
@@ -224,4 +215,4 @@ in `http-beta-gate.integration.test.ts` / `beta-gate-e2e.mjs`):
 | signed in, not on the list | `/beta?denied=1` (refusal; the page response expires the session cookies) | 403 `beta_not_allowed` (that response expires them too) |
 | signed in, allowlisted | the product | normal envelope |
 | revoked mid-session | `/beta?denied=1` on the next page request (session cookies expired there) | 403 `beta_not_allowed`, cookies expired — also when the API call is the first request of the visit |
-| Google identity Supabase never provisioned | `/beta?denied=1` with no account created (gate on); `/?auth=error` when `BETA_MODE=0` | n/a (no session) |
+| Google identity the auth service refuses | `/beta?denied=1` with no account created (gate on); `/?auth=error` when `BETA_MODE=0` | n/a (no session) |

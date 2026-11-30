@@ -27,7 +27,7 @@ interface CafeShellCachePolicy {
   cacheableStatuses: readonly number[];
   /** A response carrying Set-Cookie (session refresh) must bypass. */
   bypassOnSetCookieResponse: boolean;
-  /** Request-cookie name prefixes that force an edge bypass (sb-* sessions). */
+  /** Request-cookie name prefixes that force an edge bypass (Better Auth cookies). */
   bypassOnRequestCookiePrefixes: readonly string[];
   /** Exact request-cookie names that force an edge bypass (`locale`). */
   bypassOnRequestCookies: readonly string[];
@@ -144,7 +144,7 @@ export function cafeShellCdnRules(
  *
  *   1. ALLOW  /cafes/* that cannot resolve to a non-default locale →
  *      cache, respect_origin TTL, no-store outside cacheableStatuses.
- *   2. BYPASS auth-cookie requests (sb-* prefixes), zone-wide.
+ *   2. BYPASS auth-cookie requests (`cm_auth.` / `cm_viewer` prefixes), zone-wide.
  *   3. BYPASS the staging host entirely (spec 0005 §3).
  *   4. FALLBACK  /cafes/* carrying any non-default-locale signal →
  *      bypass. This is the algebraic complement of the allow rule's
@@ -249,7 +249,7 @@ export interface CloudflareCacheRuleset {
  *   1. BYPASS catch-all — every /cafes/* request denies cache unless a
  *      later rule overrides (an early catch-all CANNOT disable the allow
  *      rule; putting it last did — BRAWUKA-836).
- *   2. BYPASS  any request with an sb-* auth cookie (zone-wide).
+ *   2. BYPASS  any request with a Better Auth cookie (zone-wide).
  *   3. BYPASS  the staging host, all routes (spec 0005 §3).
  *   4. ALLOW   /cafes/* provably default-locale → cache + TTL policy —
  *      LAST, so it overrides the catch-all only where every exclusion
@@ -257,7 +257,7 @@ export interface CloudflareCacheRuleset {
  *
  * Response phase (contract bypass.onResponseSetCookie): a /cafes/*
  * response that sets a cookie is pinned no-store — the request-side
- * sb- bypass is only a proxy for a response-side property.
+ * The cookie bypass is only a proxy for a response-side property.
  *
  * Expressions stay `and`/`not`-only so the repo's rules-language
  * evaluator (scripts/devops/lib/rules-language.mjs) can prove

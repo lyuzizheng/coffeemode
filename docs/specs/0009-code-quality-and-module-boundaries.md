@@ -147,7 +147,7 @@ MUST 在当次提交内完成拆分。不允许"顺手加一行"把超标文件�
 2. 同"形状"（字段/结构/流程骨架相同，细节不同）？→ 工厂函数或组合函数，差异点做参数。本仓正例见下。
 3. 同"算法族"（同一接口多种实现：多窗口桶）？→ Strategy：接口 + 多实现 + 工厂选择。
 4. 跨系统适配（Next ↔ POI/D1/KV、Next ↔ image-service/R2、Google/Apple POI 归一化）？→ Adapter：把对方形状转成我方类型，SQL/HTTP 细节封在适配器内。
-5. 第三方边界（Supabase Auth、`pg` Pool、MapKit token）？→ Facade：收敛为最小调用面（`getCurrentUser`、`query`、`apiError`），调用点禁止直达第三方 SDK。
+5. 第三方边界（auth service、`pg` Pool、MapKit token）？→ Facade：收敛为最小调用面（`getCurrentUser`、auth-service client、`query`、`apiError`），调用点禁止直达第三方 SDK。
 6. 可测试性替换或可配置依赖（真实 DB 查询器 vs 内存假实现、系统时钟、随机数）？→ DI（依赖注入）：依赖以函数一等参数或带生产默认值的配置对象传入，调用点显式组装。**红线：MUST NOT 引入 InversifyJS / TypeDI 类重型装饰器容器**——本仓的 DI = 参数注入，不是容器。
 
 本仓正例（照着学）：

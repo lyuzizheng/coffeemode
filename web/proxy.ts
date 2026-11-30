@@ -1,14 +1,11 @@
 import { refreshSessionAndVerify } from "@/lib/auth/proxy-session";
-import {
-  resolveSupabasePublishableKey,
-  resolveSupabaseUrl,
-} from "@/lib/auth/supabase-env";
+import { canVerifySessions } from "@/lib/auth/env";
 import { VERIFIED_USER_HEADER } from "@/lib/auth/verified-user";
 import { NextRequest, NextResponse } from "next/server";
 import { redirectToPath } from "@/lib/security/origin";
 import { CAFE_SHELL_BYPASS_CACHE_CONTROL } from "@/lib/cache-policy";
 import { betaGateScope, betaPageGate } from "@/lib/beta/page-gate";
-import type { SessionUser } from "@/lib/auth/get-user";
+import type { SessionUser } from "@/lib/auth/session-user";
 import { isValidUUID } from "@shared/uuid";
 import {
   REQUEST_ID_HEADER,
@@ -21,10 +18,10 @@ import { accessErrorCode } from "@shared/access-log";
  * Session-refresh proxy (spec 0001, 0004).
  *
  * Next.js 16 renamed the `middleware` file convention to `proxy`. Runs on
- * matched non-asset requests, refreshes Supabase SSR cookies only when a
- * session cookie is present, and forwards refreshed cookies to both the
- * request and the response. It never blocks public routes; route handlers
- * call `getUser()` for their own auth decisions.
+ * matched non-asset requests, verifies the Better Auth session cookie against
+ * Postgres, refreshes it at most once per day, and forwards the rotated cookie
+ * to both the request and the response. It never blocks public routes; route
+ * handlers verify their own session.
  *
  * The gone-cafe 404 (DG19) is NOT decided here (BRAWUKA-658): the page's
  * generateMetadata() calls notFound(), which commits the real 404 status
@@ -82,9 +79,6 @@ interface ProxyOutcome {
 async function handleProxy(request: NextRequest): Promise<ProxyOutcome> {
   const req = sanitizedRequest(request);
 
-  const url = resolveSupabaseUrl();
-  const publishableKey = resolveSupabasePublishableKey();
-
   let response = NextResponse.next({ request: req });
   let sessionRefreshed = false;
   let verifiedUser: SessionUser | null | undefined;
@@ -92,30 +86,23 @@ async function handleProxy(request: NextRequest): Promise<ProxyOutcome> {
   // BRAWUKA-970: the closed-beta gate owns every non-public page, and the
   // `/beta` surface itself may hold a refused session it must sign out. Both
   // decisions need the verified identity, so those pages verify just like a
-  // cafe page does — one getUser() per view, and the same value the gate and
-  // the page consume.
+  // cafe page does — one indexed session read per view, and the same value the
+  // gate and the page consume.
   const betaScope = betaGateScope(req);
   let hasSession = false;
 
-  if (url && publishableKey && hasSupabaseSessionCookie(req)) {
-    hasSession = true;
+  if (canVerifySessions()) {
     const isCafePage =
       (req.method === "GET" || req.method === "HEAD") &&
       CAFE_PAGE_PATH.test(req.nextUrl.pathname);
-    ({ response, sessionRefreshed, verifiedUser } =
-      await refreshSessionAndVerify(
-        req,
-        response,
-        url,
-        publishableKey,
-        isCafePage || betaScope !== "none",
-      ));
+    ({ response, sessionRefreshed, verifiedUser, hasSession } =
+      await refreshSessionAndVerify(req, response, isCafePage || betaScope !== "none"));
   }
 
   if (betaScope !== "none") {
     const gateResponse = await betaPageGate(req, {
       scope: betaScope,
-      // Without a Supabase endpoint nothing can be verified: the gate answers
+      // Without a verified session nothing can be verified: the gate answers
       // for an anonymous visitor, never for a session it did not check.
       verifiedUser: hasSession ? verifiedUser : undefined,
       carry: response,
@@ -138,8 +125,8 @@ async function handleProxy(request: NextRequest): Promise<ProxyOutcome> {
   // BRAWUKA-184: a response carrying a refreshed session (Set-Cookie) MUST
   // NOT sit in shared cache — otherwise one user's session cookie is served
   // cross-user. Anonymous pass-through (no Set-Cookie) keeps the static
-  // public header; sb-* request cookies without a refresh are handled by the
-  // edge bypass rule (deploy/dokploy/cache-rules.json).
+  // public header; `cm_auth.` request cookies without a refresh are handled by
+  // the edge bypass rule (deploy/dokploy/cache-rules.json).
   if (sessionRefreshed) {
     response.headers.set("Cache-Control", CAFE_SHELL_BYPASS_CACHE_CONTROL);
   }
@@ -207,17 +194,8 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-function hasSupabaseSessionCookie(request: NextRequest): boolean {
-  return request.cookies.getAll().some(({ name }) =>
-    name === "sb-access-token" ||
-    name === "sb-refresh-token" ||
-    /^sb-.+-auth-token$/.test(name) ||
-    /^sb-.+-refresh-token$/.test(name)
-  );
-}
-
 export const config = {
   matcher: [
-    "/((?!_next/|serwist/|icons/|fonts/|manifest\\.webmanifest|favicon\\.ico|api/health(?:/.*)?|api/heartbeat(?:/.*)?|api/config(?:/.*)?).*)",
+    "/((?!_next/|serwist/|icons/|fonts/|manifest\\.webmanifest|favicon\\.ico|api/auth(?:/.*)?|api/health(?:/.*)?|api/heartbeat(?:/.*)?|api/config(?:/.*)?).*)",
   ],
 };

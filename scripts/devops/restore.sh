@@ -28,7 +28,7 @@
 # dropped on the failure paths too.
 #
 # Database topology (BRAWUKA-1010, ADR 0010): staging and production each own a
-# Dokploy Postgres service on `dokploy-network`; Supabase keeps Auth only.
+# Dokploy Postgres service on `dokploy-network`; auth rows live in the same database.
 # --drill ALWAYS targets staging regardless of --env so prod data is never at
 # risk. The client runs inside the database container when the host client's
 # major version differs from the server's (lib/pg-client.sh) — the archive

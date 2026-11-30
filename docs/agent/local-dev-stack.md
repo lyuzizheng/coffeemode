@@ -2,10 +2,10 @@
 
 How to run CafeMood's full chain locally without any Cloudflare/R2 credentials:
 a real Postgres/PostGIS via Docker, MinIO as an R2 stand-in, both Workers
-under `workerd`/`miniflare` via compose, and auth against the staging Supabase
-project with real Google OAuth (spec 0010 §3). One `docker compose up -d --wait`
-brings the whole kit; the compose `supabase-mock` stays as the offline-only
-auth stand-in.
+under `workerd`/`miniflare` via compose, and the standalone Better Auth
+service against the same local Postgres (ADR-0011). One
+`docker compose up -d --wait` brings the data/worker kit; `auth-service` is
+started separately because it is a Node package, not a compose service.
 
 Why this exists: migrations 0001–0008 and the `checkin_likes` triggers were
 previously validated by reasoning only (no live Postgres anywhere). The
@@ -17,12 +17,12 @@ integration suite in this doc exercises them against a real database.
 - Node 22+ (`web/`, `poi-service/`, `image-service/` each have their own
   `node_modules`).
 
-## 1. Full kit via Compose (postgres + MinIO + D1/KV + Workers + Supabase mock)
+## 1. Full kit via Compose (postgres + MinIO + D1/KV + Workers)
 
 ```bash
-docker compose up -d --wait        # brings postgres, minio, miniflare-poi, miniflare-image, supabase-mock
+docker compose up -d --wait        # brings postgres, minio, miniflare-poi, miniflare-image
 docker compose ps                  # all should be healthy/running
-docker compose logs -f miniflare-poi miniflare-image supabase-mock  # tail worker + mock logs
+docker compose logs -f miniflare-poi miniflare-image  # tail worker logs
 ```
 
 `--wait` blocks until every service with a `healthcheck` is healthy (postgres,
@@ -37,27 +37,21 @@ if you ever wipe volumes.
 | minio-init | `bitnamilegacy/minio` (same image; bundles `mc`) | creates bucket `coffeemode` + anonymous read (mirrors a public R2 bucket) |
 | miniflare-poi | `node:22-bookworm-slim` + `wrangler dev` (workerd/miniflare) | `http://localhost:8787` (host) / `http://miniflare-poi:8787` (compose network); D1 `poi-store` (`11111111-1111-…`) + KV `poi-cache` (`22222222-2222-…`) from `poi-service/wrangler.toml`; secrets via env `POI_SERVICE_TOKEN=local-dev-token`, `GOOGLE_PLACES_API_KEY=dummy` |
 | miniflare-image | `node:22-bookworm-slim` + `wrangler dev` (workerd) | `http://localhost:8788` / `http://miniflare-image:8788`; R2 presigning → MinIO via `R2_ENDPOINT=http://minio:9000` (inside compose) and `R2_PUBLIC_URL=http://localhost:9000/coffeemode`; bucket `coffeemode`; secrets via `IMAGE_SERVICE_TOKEN=local-dev-token`, `R2_ACCESS_KEY_ID/SECRET` |
-| supabase-mock | `node:22-alpine` + `scripts/supabase-mock.mjs` | `http://localhost:54321` (same host port as `supabase start`); offline-only auth stand-in (spec 0010 §3 — the default is the staging project, see §4); issues unsigned fake JWTs (single source `scripts/fake-jwt.mjs`); `POST /auth/v1/token` accepts any email |
 
-**Auth default: staging, not the mock (spec 0010 §3).** Local manual development
-authenticates against the STAGING Supabase project (`ojujmjewtbquiddswyrg`) with
-real Google OAuth — `web/.env.example` already points `NEXT_PUBLIC_SUPABASE_URL`
-there; fill `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the staging dashboard
-(publishable key `sb_publishable_…`, public by design, never the secret key;
-the legacy `NEXT_PUBLIC_SUPABASE_ANON_KEY` name still works). For offline work only, either the
-compose mock or the real Supabase CLI emulator:
+**Auth runs locally, not against a hosted project (ADR-0011).** Start the
+standalone service against the compose Postgres:
 
 ```bash
-docker compose stop supabase-mock
-supabase start   # local stack on :54321 (API), :54322 (DB), see `supabase status`)
-# then set in web/.env.local:
-#   NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
-#   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key from supabase status>
+cd auth-service
+cp .env.example .env      # set BETTER_AUTH_SECRET (32+ chars) and a local Google client
+npm ci
+npm start                 # http://localhost:3001
 ```
 
-Both the mock and `supabase start` share `:54321`; only point the `NEXT_PUBLIC_*`
-vars there when working offline. Tests never need a live Supabase —
-`web/tests/helpers/auth.ts:fakeJwt` (+ `decodeFakeJwt`) runs fully in-process.
+Then run the web app with `AUTH_SERVICE_URL=http://localhost:3001` and
+`BETTER_AUTH_URL=http://localhost:3000`. Google sign-in needs a local OAuth
+client with `http://localhost:3000/auth/callback` registered; seeded
+`auth_user`/`auth_session` rows exercise signed-in pages without one.
 
 **Local Cloudflare script mocks.** Both workers run under `wrangler dev`
 (which is `workerd` + `miniflare` under the hood) — no Cloudflare account
@@ -151,23 +145,20 @@ cp .env.example .env.local
 #   POI_SERVICE_TOKEN=local-dev-token
 #   IMAGE_SERVICE_URL=http://localhost:8788
 #   IMAGE_SERVICE_TOKEN=local-dev-token
-# Auth default is the STAGING Supabase project (spec 0010 §3):
-#   NEXT_PUBLIC_SUPABASE_URL=https://ojujmjewtbquiddswyrg.supabase.co
-#   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<staging publishable key (sb_publishable_…) from Dashboard → Settings → API>
-# Offline-only override (mock or `supabase start` on :54321):
-#   NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
-# For production, replace those with real Worker URLs + real Supabase project.
+# Auth service (run `auth-service` separately, see §1):
+#   AUTH_SERVICE_URL=http://localhost:3001
+#   BETTER_AUTH_URL=http://localhost:3000
+# For production, replace those with the deployed Worker URLs and the internal
+# auth-service URL.
 # Staging redirect allowlist: docs/agent/pending-user-actions.md §1a.
 npm run dev
 ```
 
-Auth: local manual flows use the staging project with real Google OAuth by default
-(spec 0010 §3). Offline only: the compose `supabase-mock` issues fake JWTs
-(`POST http://localhost:54321/auth/v1/token` with any email → `access_token`);
-tests inject auth via `web/tests/helpers/auth.ts:fakeJwt` without hitting the
-mock at all. For a real local Supabase, use `supabase start` as above.
+Auth: local manual flows use the local auth-service above. Tests seed real
+`auth_user`/`auth_session` rows (`web/tests/helpers/auth-db.ts`) and never need
+a provider round-trip.
 
-## 5. What still needs real Cloudflare/Supabase
+## 5. What still needs real Cloudflare
 
 - Deploying either Worker — `npm run deploy -- --env <staging|production>` from
   `image-service/` or `poi-service/`; local dev needs no account, and the guarded

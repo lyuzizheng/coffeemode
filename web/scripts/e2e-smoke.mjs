@@ -11,7 +11,7 @@
  *
  * Invariants:
  *   - Fails visibly on unexpected console errors, unhandled page errors, or broken navigation.
- *   - Third-party boundaries (Apple MapKit, Google Places, Supabase OAuth, R2) are stubbed
+ *   - Third-party boundaries (Apple MapKit, Google Places, Google OAuth, R2) are stubbed
  *     via Playwright route interception so CI is 100% deterministic and offline-resilient.
  *   - Spawns standalone Next.js server (`node .next/standalone/server.js`) with static assets.
  *   - DB-backed SSR pages use isolated, self-cleaning seeded fixtures against Postgres.
@@ -60,12 +60,7 @@ let browser = null;
 // Dual-server harness (BRAWUKA-729/BRAWUKA-755, T28): the main build plus the
 // dead-DB 5xx probe. Owned outside cleanup() so both the teardown and the
 // spawn block share the same two processes.
-const probes = createProbeServers({
-  root,
-  dbUrl,
-  supabaseUrl: process.env.E2E_SUPABASE_URL ?? "http://127.0.0.1:54321",
-  supabaseAnonKey: process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? "e2e-anon-key",
-});
+const probes = createProbeServers({ root, dbUrl });
 
 const cleanup = async () => {
   if (browser) {

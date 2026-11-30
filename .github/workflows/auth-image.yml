@@ -1,0 +1,57 @@
+name: Auth Image
+
+# Builds the standalone Better Auth image once and publishes the reviewed
+# digest (BRAWUKA-1082 / BRAWUKA-1083 Option A). Staging and production deploy
+# `ghcr.io/<owner>/coffeemode-auth@sha256:<digest>`; neither builds its own.
+#
+# Not a PR gate. A release tag (`v*`) publishes; manual dispatch republishes
+# on demand.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: auth-service
+          file: auth-service/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/coffeemode-auth:latest
+            ghcr.io/${{ github.repository_owner }}/coffeemode-auth:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Record the deployable digest
+        run: |
+          {
+            echo "## Auth image"
+            echo ""
+            echo '`ghcr.io/${{ github.repository_owner }}/coffeemode-auth@${{ steps.build.outputs.digest }}`'
+            echo ""
+            echo "Pin this digest as AUTH_IMAGE in both Dokploy environments."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -19,7 +19,7 @@
  *   pass/fail/inconclusive from rendered evidence
  *
  * @typedef {object} JourneyPrecondition
- * @property {string} name short key for the report (e.g. `supabase-keys`)
+ * @property {string} name short key for the report (e.g. `staging-auth-db`)
  * @property {string} check what must hold before the journey may run
  *
  * @typedef {object} JourneyDefinition
@@ -34,10 +34,10 @@
  * @property {string} [gateNote] why the journey stays parked when preconditions fail
  */
 
-/** Precondition: staging Supabase triple present in the runner env. */
-const SUPABASE_KEYS = Object.freeze({
-  name: "supabase-keys",
-  check: "SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY + SUPABASE_SECRET_KEY (legacy SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY accepted) resolve via resolveAgentQaSupabaseEnv (staging project ojujmjewtbquiddswyrg); read server-side by session.mjs in the agent Node process — never injected into the browser",
+/** Precondition: the staging database that owns the auth rows is reachable. */
+const AUTH_DB = Object.freeze({
+  name: "staging-auth-db",
+  check: "STAGING_DATABASE_URL resolves via resolveAgentQaAuthEnv; session.mjs inserts an auth_session row server-side — the connection string is never injected into the browser",
 });
 
 /** Precondition: Cloudflare Access service token present in the runner env. */
@@ -106,9 +106,9 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
     priority: "P1",
     persona: "regular",
     writes: "checkin",
-    summary: "Login + check-in: magic-link login → find seed cafe → submit check-in → appears in feed",
+    summary: "Login + check-in: minted session → find seed cafe → submit check-in → appears in feed",
     steps: [
-      "Bootstrap agent-qa-regular session: Admin API generateLink → navigate /auth/callback (200, session cookie set)",
+      "Bootstrap agent-qa-regular session: insert auth_session → add cm_auth.session_token cookie (200, session lands)",
       "GET /api/search?q=a&limit=5 → pick the staging seed cafe id",
       "POST /api/checkins {cafe_id, scores:{overall,wifi}, note} with fresh idempotency_key → 201 {checkin_id}; record ledger + quota",
       "GET /api/cafes/[id]/checkins?mode=newest → new checkin_id present",
@@ -117,7 +117,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
     ],
     verdict: {
       deterministic: [
-        "/auth/callback returns 200 and subsequent authed calls stop 401ing",
+        "the minted cookie lands and subsequent authed calls stop 401ing",
         "POST returns 201 (or 200 deduped on retry) with a UUID checkin_id",
         "cafe feed (newest) contains checkin_id within one fetch",
         "profile checkins list contains checkin_id",
@@ -129,7 +129,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
         "any visible error/toast during submit that the API calls hide?",
       ],
     },
-    preconditions: [ACCESS_TOKEN, SUPABASE_KEYS],
+    preconditions: [ACCESS_TOKEN, AUTH_DB],
   }),
   Object.freeze({
     id: "p1-profile",
@@ -138,7 +138,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
     writes: "profile",
     summary: "Profile: change displayName/currentCity → persists after reload → toggle public identity",
     steps: [
-      "Bootstrap agent-qa-regular session via magic link (as p1-login-checkin)",
+      "Bootstrap agent-qa-regular session via minted session (as p1-login-checkin)",
       "GET /api/profile → record baseline displayName/currentCity",
       "PATCH /api/profile {displayName, currentCity} → 200 echoes new values",
       "GET /api/profile → new values persist (reload check)",
@@ -157,7 +157,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
         "does the public-identity toggle visibly change the profile surface?",
       ],
     },
-    preconditions: [ACCESS_TOKEN, SUPABASE_KEYS],
+    preconditions: [ACCESS_TOKEN, AUTH_DB],
   }),
   Object.freeze({
     id: "p2-search",
@@ -193,7 +193,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
     writes: "cafe+checkin",
     summary: "Create cafe: synthetic POI → fused first check-in → detail visible → delete (cleanup)",
     steps: [
-      "Bootstrap agent-qa-regular session via magic link",
+      "Bootstrap agent-qa-regular session via minted session",
       "POST /api/cafes {name, lat, lng, city, checkin:{scores:{overall}}} → 201 {cafe_id, checkin_id}; record ledger + quotas (cafe 1, checkin 1)",
       "GET /api/cafes/[cafe_id] → 200 renders the new name",
       "DELETE /api/cafes/[cafe_id] {confirm:true} → 200; GET detail → 404 (closes the loop, doubles as cleanup)",
@@ -210,7 +210,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
         "does the fused first check-in render on the new detail page?",
       ],
     },
-    preconditions: [ACCESS_TOKEN, SUPABASE_KEYS],
+    preconditions: [ACCESS_TOKEN, AUTH_DB],
     gateNote:
       "The Google-POI-pick step from the issue table stays parked until GOOGLE_PLACES_KEY lands; the journey runs end-to-end with synthetic coords meanwhile.",
   }),
@@ -221,7 +221,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
     writes: "image",
     summary: "Photo upload: check-in with 1 image → visible in gallery",
     steps: [
-      "Bootstrap agent-qa-regular session via magic link",
+      "Bootstrap agent-qa-regular session via minted session",
       "POST /api/images/upload {size} → 200 {imageUuid, uploadUrl}; PUT the WebP bytes to uploadUrl; record ledger + quota (image 1)",
       "POST /api/checkins {cafe_id: seed, scores:{overall}, photo_ids:[imageUuid]} → 201; record ledger + quota (checkin 1)",
       "GET /api/cafes/[seed]/checkins → new check-in carries the photo reference",
@@ -239,7 +239,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
         "is the upload→attach latency within the round budget?",
       ],
     },
-    preconditions: [ACCESS_TOKEN, SUPABASE_KEYS, IMAGE_SERVICE_STAGING],
+    preconditions: [ACCESS_TOKEN, AUTH_DB, IMAGE_SERVICE_STAGING],
   }),
   Object.freeze({
     id: "p3-maps-link-import",
@@ -248,7 +248,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
     writes: "cafe",
     summary: "Maps-link import: POST /api/places/resolve with a fresh Turnstile token",
     steps: [
-      "Bootstrap agent-qa-regular session via magic link",
+      "Bootstrap agent-qa-regular session via minted session",
       "Render the cafe-create surface so the places-resolve widget mints a fresh token",
       "POST /api/places/resolve {maps_share_url, cf-turnstile-response} → 200 POI (record ledger on creation) or 403 bot_verification_failed",
       'On 403 without a widget-minted token: verdict is "Turnstile blocked" (expected per issue table — never bypass, never forge)',
@@ -261,7 +261,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
       ],
       semantic: ["does the import surface explain the failure (paste hint, retry) instead of stalling?"],
     },
-    preconditions: [ACCESS_TOKEN, SUPABASE_KEYS, TURNSTILE_OBSERVATION],
+    preconditions: [ACCESS_TOKEN, AUTH_DB, TURNSTILE_OBSERVATION],
   }),
   Object.freeze({
     id: "p3-social-like",
@@ -271,7 +271,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
     summary: "Social: second persona likes the regular's check-in; helpful ordering observed",
     steps: [
       "Bootstrap agent-qa-regular session; POST a check-in on the seed cafe → checkin_id (ledger + quota)",
-      "Bootstrap agent-qa-fresh-<runId> session via magic link",
+      "Bootstrap agent-qa-fresh-<runId> session via minted session",
       "As fresh: POST /api/checkins/[id]/like → 200 {liked:true}; GET cafe feed mode=helpful → liked entry present",
       "As fresh: POST /api/checkins/[id]/like again → 200 {liked:false} (toggle off)",
       "Cleanup: both personas delete their check-ins; fresh user disposed via Admin API",
@@ -284,7 +284,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
       ],
       semantic: ["does the like count update visibly on the feed card without reload?"],
     },
-    preconditions: [ACCESS_TOKEN, SUPABASE_KEYS, SECOND_PERSONA],
+    preconditions: [ACCESS_TOKEN, AUTH_DB, SECOND_PERSONA],
   }),
   Object.freeze({
     id: "p3-lifecycle-delete-cafe",
@@ -305,7 +305,7 @@ export const AGENT_QA_JOURNEYS = Object.freeze([
       ],
       semantic: ["does the UI confirm deletion (toast/redirect) rather than stranding the user on a dead page?"],
     },
-    preconditions: [ACCESS_TOKEN, SUPABASE_KEYS],
+    preconditions: [ACCESS_TOKEN, AUTH_DB],
   }),
 ]);
 
@@ -331,7 +331,7 @@ export function getJourney(id) {
  * exactly that after BRAWUKA-950, blocking resolvable journeys).
  *
  * @param {string[]} satisfied precondition names holding this round
- *   (e.g. `["access-token"]`, plus `"supabase-keys"` when the triple resolves)
+ *   (e.g. `["access-token"]`, plus `"staging-auth-db"` when the triple resolves)
  * @returns {{ runnable: JourneyDefinition[], blocked: Array<{ journey: JourneyDefinition, missing: string[] }> }}
  */
 export function planRound(satisfied) {

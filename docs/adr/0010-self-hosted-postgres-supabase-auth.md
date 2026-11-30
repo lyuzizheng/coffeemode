@@ -2,7 +2,10 @@
 
 ## Status
 
-Accepted
+Superseded
+
+ADR-0011 (2026-11-30) supersedes the "Supabase keeps Auth only" decision; the
+database topology below still stands.
 
 2026-11-18, BRAWUKA-1010 / BRAWUKA-1015. Supersedes the 2026-08-28 revision in
 ADR-0002 item 1 and the database half of spec 0004 decision 34a. Spec 0005 and

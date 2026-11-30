@@ -19,13 +19,15 @@ const AUTH_ENV = path.join(DEPLOY, ".env.auth.prod.example");
 const STAGING_APP_ENV = path.join(DEPLOY, ".env.staging.example");
 const COMPOSE = path.join(DEPLOY, "docker-compose.prod.yml");
 const STAGING_COMPOSE = path.join(DEPLOY, "docker-compose.staging.yml");
+const AUTH_SOURCE = path.join(REPO_ROOT, "auth-service/src/auth.mjs");
+const WEB_META_SOURCE = path.join(REPO_ROOT, "web/lib/db/cafes/meta.ts");
 
 const BOOTSTRAP_KEYS = ["POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "APP_DB_PASSWORD"];
 const FORBIDDEN_IN_APP_ENV = [...BOOTSTRAP_KEYS, "RESTORE_URL", "STAGING_RESTORE_URL", "PROD_RESTORE_URL"];
 const AUTH_SECRET_KEYS = ["BETTER_AUTH_SECRET", "GOOGLE_CLIENT_SECRET"];
 const AUTH_SECRET_VALUES = ["auth-signing-secret-value", "google-client-secret-value"];
-const DEFAULT_SERVICE_ACCOUNT_ID = "00000000-0000-4000-a000-000000000001";
 const NON_DEFAULT_SERVICE_ACCOUNT_ID = "8b6f0c3d-2a4e-4f5b-9c7d-1e2f3a4b5c6d";
+const UUID_LITERAL = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
 /** Keys defined in an env file (ignores comments and blank lines). */
 function envKeys(file: string): string[] {
@@ -62,6 +64,24 @@ function envFileEntries(block: string): string[] {
     .split("\n")
     .map((line) => line.trim().replace(/^- /, ""))
     .filter(Boolean);
+}
+
+/**
+ * The inline default of `const DEFAULT_SERVICE_ACCOUNT_ID = "<uuid>"`.
+ * BRAWUKA-1092: the exact shape is intentional. A rename or a computed value
+ * fails this guard instead of silently skipping the drift check.
+ */
+function sourceDefault(file: string): string {
+  const match = fs.readFileSync(file, "utf8").match(new RegExp(`const DEFAULT_SERVICE_ACCOUNT_ID = "(${UUID_LITERAL})";`));
+  expect(match, `${path.relative(REPO_ROOT, file)} must declare DEFAULT_SERVICE_ACCOUNT_ID as an inline UUID literal`).not.toBeNull();
+  return match?.[1] ?? "";
+}
+
+/** The inline fallback of `${SERVICE_ACCOUNT_ID:-<uuid>}` in a compose file. */
+function composeDefault(file: string): string {
+  const match = fs.readFileSync(file, "utf8").match(new RegExp(`\\$\\{SERVICE_ACCOUNT_ID:-(${UUID_LITERAL})\\}`));
+  expect(match, `${path.relative(REPO_ROOT, file)} must default SERVICE_ACCOUNT_ID to an inline UUID`).not.toBeNull();
+  return match?.[1] ?? "";
 }
 
 const hasDocker = (() => {
@@ -259,6 +279,30 @@ describe("prod compose environment contract", () => {
     }
   });
 
+  it("keeps the service-account default identical in compose, auth and web", () => {
+    // BRAWUKA-1092: three copies, one contract. The auth guard exempts only the
+    // profile UUID it knows, and the web app labels cafes with the UUID it
+    // knows. A change in any single copy would split them, so read every copy
+    // from its source instead of restating the value here.
+    const composeDefaults = {
+      prod: composeDefault(COMPOSE),
+      staging: composeDefault(STAGING_COMPOSE),
+    };
+    expect(composeDefaults.prod, "prod and staging compose must agree on the default").toBe(
+      composeDefaults.staging,
+    );
+    expect(
+      {
+        "auth-service/src/auth.mjs": sourceDefault(AUTH_SOURCE),
+        "web/lib/db/cafes/meta.ts": sourceDefault(WEB_META_SOURCE),
+      },
+      "auth and web defaults must match the compose default",
+    ).toEqual({
+      "auth-service/src/auth.mjs": composeDefaults.prod,
+      "web/lib/db/cafes/meta.ts": composeDefaults.prod,
+    });
+  });
+
   it.skipIf(!hasDocker)("passes SERVICE_ACCOUNT_ID from the project env to both auth services", () => {
     // BRAWUKA-1090: the identity-backfill guard compares every profile against
     // the auth rows and only exempts this one UUID. The auth container must
@@ -269,24 +313,26 @@ describe("prod compose environment contract", () => {
       {
         label: "prod",
         file: "docker-compose.prod.yml",
+        source: COMPOSE,
         services: ["auth-prod"],
         writeFixture: writeProdFixture,
       },
       {
         label: "staging",
         file: "docker-compose.staging.yml",
+        source: STAGING_COMPOSE,
         services: ["auth-staging"],
         writeFixture: writeStagingFixture,
       },
     ] as const;
 
-    for (const { label, file, services, writeFixture } of stacks) {
+    for (const { label, file, source, services, writeFixture } of stacks) {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-compose-contract-"));
       try {
         writeFixture(tmp);
         const baseEnv = fs.readFileSync(path.join(tmp, ".env"), "utf8");
         for (const [override, expected] of [
-          ["", DEFAULT_SERVICE_ACCOUNT_ID],
+          ["", composeDefault(source)],
           [`SERVICE_ACCOUNT_ID=${NON_DEFAULT_SERVICE_ACCOUNT_ID}\n`, NON_DEFAULT_SERVICE_ACCOUNT_ID],
         ] as const) {
           fs.writeFileSync(path.join(tmp, ".env"), baseEnv + override);

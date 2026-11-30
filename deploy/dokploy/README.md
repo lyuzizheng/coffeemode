@@ -8,7 +8,7 @@ This directory contains Dokploy VPS deployment configurations, operational scrip
 - `docker-compose.staging.yml`: Staging Compose stack for VPS deployment.
 - `docker-compose.auth.prod.yml` / `docker-compose.auth.staging.yml`: Single-service Auth Compose projects — the deployed auth vehicle (BRAWUKA-1093). See “Standalone Auth Container”.
 - `.env.prod.example` / `.env.staging.example`: Application environment templates (mounted into the web container — no bootstrap or recovery credentials).
-- `.env.auth.prod.example` / `.env.auth.staging.example`: Auth-container-only templates (`BETTER_AUTH_SECRET`, Google client, public URL). Mounted as `.env.auth.prod` / `.env.auth.staging` by the auth-only Compose project; never into the web container.
+- `.env.auth.prod.example` / `.env.auth.staging.example`: Auth-container-only templates (`BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`). Mounted as `.env.auth.prod` / `.env.auth.staging` by the auth-only Compose project; never into the web container. The Google pair is a project credential there (BRAWUKA-1102), set in the Dokploy Environment tab.
 - `.env.prod.db.example`: Postgres initialization inputs for `db-prod` only (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`).
 - `nightly-recompute.sh`: Canonical script for nightly `work_stats` recompute and Helpful ranking snapshot.
 - `deploy-release.sh`: Production release deployment orchestrator with zero-downtime rolling restart.
@@ -65,6 +65,8 @@ service's Environment tab, or a `--env-file` for a manual run):
 | --- | --- | --- |
 | `AUTH_IMAGE` | yes | reviewed `ghcr.io/...@sha256:<digest>`; an empty value fails the deploy |
 | `DATABASE_URL` | yes | the same database the web application uses |
+| `GOOGLE_CLIENT_ID` | yes | Google OAuth client ID for this environment; an empty value fails the deploy |
+| `GOOGLE_CLIENT_SECRET` | yes | its secret; an empty value fails the deploy |
 | `SERVICE_ACCOUNT_ID` | no | default `00000000-0000-4000-a000-000000000001`; must match the web app when overridden |
 
 **A `SERVICE_ACCOUNT_ID` override must exist in the auth Compose project
@@ -73,30 +75,38 @@ identity-backfill guard treats every profile without an `auth_user` row as
 orphaned except this UUID; a mismatch blocks every sign-in.
 
 `.env.auth.<env>` is a host file next to the auth compose file, mounted only
-into the auth container. It is the only source of `BETTER_AUTH_URL`,
-`BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. The web
-container never receives the signing or Google client secret.
+into the auth container. It holds `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET`.
+The Google pair is **not** here (BRAWUKA-1102): set it in the Compose project
+environment above. This app has no web service, so the project environment is
+not shared with the web application; the web container never receives the
+signing secret or either Google value.
 
-The whole-stack `docker-compose.staging.yml` / `docker-compose.prod.yml` stay
-for local/manual runs only. For auth they are not the deployment vehicle: they
-also declare `web-*`, `cloudflared-*` and (prod) `db-*`, so deploying one next
-to the live stack starts a second web container and a second tunnel connector,
-and their auth service joins a `traefik-net` that the host does not have
-(Traefik watches only `dokploy-network`).
+A **manual whole-stack run** (`docker-compose.staging.yml` /
+`docker-compose.prod.yml`) is different: those files have no project-level
+Google entry and still read the pair from the mounted file. Add the two keys to
+`.env.auth.<env>` by hand for that run; never commit them.
+
+The whole-stack files stay for local/manual runs only. For auth they are not
+the deployment vehicle: they also declare `web-*`, `cloudflared-*` and (prod)
+`db-*`, so deploying one next to the live stack starts a second web container
+and a second tunnel connector, and their auth service joins a `traefik-net`
+that the host does not have (Traefik watches only `dokploy-network`).
 
 Manual render of the deployed artifact:
 
 ```bash
 cd deploy/dokploy
 AUTH_IMAGE=<reviewed digest> DATABASE_URL=<database url> \
+GOOGLE_CLIENT_ID=<google client id> GOOGLE_CLIENT_SECRET=<google client secret> \
   docker compose -p coffeemode-auth-staging \
     -f docker-compose.auth.staging.yml \
     --env-file .env.auth.staging config
 ```
 
-- The auth service uses `DATABASE_URL` from the Compose project environment.
-  The `auth_*` tables are created by `web/db/migrations/0035_better_auth.sql`
-  via the web entrypoint migration step.
+- The auth service uses `DATABASE_URL` and the Google pair from the Compose
+  project environment. The `auth_*` tables are created by
+  `web/db/migrations/0035_better_auth.sql` via the web entrypoint migration
+  step.
 
 ### Set `SERVICE_ACCOUNT_ID` in both places (BRAWUKA-1092)
 
@@ -127,8 +137,10 @@ default UUID. The default is repeated in `auth-service/src/auth.mjs`,
 3. Run the same command with `--apply`.
 4. Re-run the dry-run. Require **0 conflicts**, the expected user/account
    counts, and every non-service-account profile has an `auth_user` row.
-5. Start the `coffeemode-auth-<env>` Compose project. Only now may the first
-   sign-in create users.
+5. Ensure the Compose project environment holds `AUTH_IMAGE`, `DATABASE_URL`,
+   `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then start the
+   `coffeemode-auth-<env>` Compose project. Only now may the first sign-in
+   create users.
 
 The auth service refuses OAuth sign-in and session creation with
 `identity_backfill_pending` while any non-service-account profile lacks an

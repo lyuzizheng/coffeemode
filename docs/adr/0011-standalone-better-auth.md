@@ -120,8 +120,12 @@ Google sign-in stays the only provider.
   the digest.
 - `deploy/dokploy/docker-compose.{staging,prod}.yml` define `auth-staging` /
   `auth-prod` with no published port, a `/health` check, and the path router.
-- Auth secrets live in `.env.auth.staging` / `.env.auth.prod`, mounted only
-  into the auth container. The web env carries only the internal URL.
+- Auth secrets split by owner action (BRAWUKA-1102): `BETTER_AUTH_URL` and
+  `BETTER_AUTH_SECRET` live in `.env.auth.staging` / `.env.auth.prod`, mounted
+  only into the auth container. `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are
+  project credentials of the auth-only Compose project
+  (`coffeemode-auth-<env>`), set in its Dokploy Environment tab and
+  interpolated into the service. The web env carries only the internal URL.
 
 ## Rejected options
 

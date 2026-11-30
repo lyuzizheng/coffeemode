@@ -22,6 +22,9 @@
 #   --deploy-url <url>    Dokploy deployment webhook URL override
 #   --deploy-token <tok>  Dokploy deployment token override
 #   --image-tag <tag>     Specific image tag or commit sha to deploy
+#   --auth-image <ref>    Reviewed auth image `<repo>@sha256:<digest>` to run at
+#                         this release boundary (default: AUTH_IMAGE in the
+#                         operator environment)
 #   --db-url <conn>       Explicit STAGING session connection override (opt-in;
 #                         bypasses per-env scoping — use with care)
 #   --dry-run             Log planned actions without modifying system state
@@ -51,6 +54,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # DATABASE_URL/DIRECT_URL are NEVER read (BRAWUKA-241 P0).
 # shellcheck source=lib/db-url.sh
 source "${SCRIPT_DIR}/lib/db-url.sh"
+# shellcheck source=lib/release-boundary.sh
+source "${SCRIPT_DIR}/lib/release-boundary.sh"
 
 # ------------------------------------------------------------------------------
 # Defaults & CLI Argument Parsing
@@ -61,8 +66,10 @@ SKIP_SMOKE=false
 DEPLOY_URL="${DOKPLOY_STAGING_DEPLOY_URL:-${DOKPLOY_DEPLOY_URL:-}}"
 DEPLOY_TOKEN="${DOKPLOY_STAGING_DEPLOY_TOKEN:-${DOKPLOY_DEPLOY_TOKEN:-}}"
 IMAGE_TAG="latest"
+AUTH_IMAGE_OVERRIDE=""
 DB_URL_OVERRIDE=""
 DRY_RUN=false
+ENV_FILE="${REPO_ROOT}/deploy/dokploy/.env.staging"
 
 show_help() {
   sed -n '2,/^# ==/p' "$0" | sed 's/^# \?//'
@@ -96,6 +103,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --image-tag)
       IMAGE_TAG="${2:?Error: --image-tag requires a tag argument}"
+      shift 2
+      ;;
+    --auth-image)
+      AUTH_IMAGE_OVERRIDE="${2:?Error: --auth-image requires a digest reference}"
       shift 2
       ;;
     --db-url)
@@ -192,6 +203,23 @@ abort_on_access_gate() {
     exit 1
   fi
 }
+
+# ------------------------------------------------------------------------------
+# Auth boundary resolution (BRAWUKA-1091)
+# ------------------------------------------------------------------------------
+# Resolve and validate before the snapshot, the migrations, or the deploy
+# webhook: a mutable or malformed auth reference must fail a release that has
+# not moved any image yet.
+AUTH_COMPOSE_ENV_FILE="${AUTH_COMPOSE_ENV_FILE:-$ENV_FILE}"
+if ! auth_release_config "staging" "$REPO_ROOT" "${AUTH_SURFACE:-compose}"; then
+  error "AUTH_SURFACE must be 'compose' (default) or 'swarm'."
+  exit 1
+fi
+AUTH_BOUNDARY_DIGEST=""
+
+if ! auth_resolve_requested "staging" "$AUTH_IMAGE_OVERRIDE"; then
+  exit 1
+fi
 
 stage "Starting Staging Upgrade Pipeline"
 log "Target Environment: staging"
@@ -315,7 +343,6 @@ if [[ -n "$DEPLOY_URL" ]]; then
 else
   log "Deploy webhook not configured. Executing local Docker Compose deploy..."
   COMPOSE_FILE="${REPO_ROOT}/deploy/dokploy/docker-compose.staging.yml"
-  ENV_FILE="${REPO_ROOT}/deploy/dokploy/.env.staging"
   COMPOSE_ENV_ARGS=()
   if [[ -f "$ENV_FILE" ]]; then
     COMPOSE_ENV_ARGS=(--env-file "$ENV_FILE")
@@ -327,6 +354,35 @@ else
     ok "Docker Compose web-staging container updated with tag '${RELEASE_TAG}'."
   else
     ok "[DRY-RUN] Docker Compose build & up -d web-staging with tag '${RELEASE_TAG}' simulated."
+  fi
+fi
+
+# ------------------------------------------------------------------------------
+# STEP 4b: Standalone Auth Boundary (BRAWUKA-1091)
+# ------------------------------------------------------------------------------
+# The web deployment above moves one image; the standalone auth container is a
+# second image with its own digest. A release boundary is only complete when
+# both are pinned, so a differing AUTH_IMAGE is applied here — before the
+# convergence checks and before rollback could pair the wrong auth with the DB.
+stage "Step 4b/5: Standalone Auth Boundary"
+log "Auth boundary:     ${AUTH_REQUESTED:-none}"
+
+if [ "$DRY_RUN" = true ]; then
+  if [[ -n "$AUTH_REQUESTED" ]]; then
+    AUTH_BOUNDARY_DIGEST="$AUTH_REQUESTED"
+    ok "[DRY-RUN] Auth ${AUTH_REQUESTED} would be applied to ${AUTH_CONTAINER_NAME} and verified on /health."
+  else
+    ok "[DRY-RUN] Auth step skipped (no boundary configured)."
+  fi
+else
+  if [[ -z "$AUTH_REQUESTED" ]]; then
+    log "No auth boundary is configured; auth step skipped (pre-cutover)."
+  else
+    if ! auth_apply_boundary ensure "$AUTH_REQUESTED" \
+      "The release boundary is not verified; fix auth before re-running the release."; then
+      exit 1
+    fi
+    AUTH_BOUNDARY_DIGEST="$AUTH_REQUESTED"
   fi
 fi
 
@@ -430,6 +486,7 @@ echo -e "${BOLD}${GREEN}Staging Upgrade Pipeline Completed Successfully!${NC}"
 echo "=============================================================================="
 echo "Environment: staging"
 echo "Image Tag:   ${IMAGE_TAG}"
+echo "Auth Image:  ${AUTH_BOUNDARY_DIGEST:-None}"
 echo "Status:      Healthy & Verified"
 echo "URL:         https://${STAGING_DOMAIN:-staging.cafemood.app}"
 echo "=============================================================================="

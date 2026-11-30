@@ -122,6 +122,10 @@ function makeFixture(): Fixture {
   // Production always has .env.prod; the compose branch passes it as --env-file.
   writeFileSync(path.join(root, "deploy", "dokploy", ".env.prod"), "DIRECT_URL=postgres://stub\n");
   cpSync(ROLLBACK_SCRIPT, path.join(scriptDir, "rollback-prod.sh"));
+  // The boundary parser and auth helpers are shared with the upgrade scripts.
+  cpSync(path.join(REPO_ROOT, "scripts/devops/lib"), path.join(scriptDir, "lib"), {
+    recursive: true,
+  });
 
   const dockerStub = path.join(binDir, "docker");
   writeFileSync(dockerStub, DOCKER_STUB);

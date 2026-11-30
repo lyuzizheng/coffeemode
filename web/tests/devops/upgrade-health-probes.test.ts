@@ -109,12 +109,15 @@ beforeAll(() => {
   fs.mkdirSync(path.join(devops, "lib"), { recursive: true });
   fs.copyFileSync(path.join(REPO_ROOT, "scripts/devops/upgrade-staging.sh"), scratchPath(STAGING_SCRIPT));
   fs.copyFileSync(path.join(REPO_ROOT, "scripts/devops/upgrade-prod.sh"), scratchPath(PROD_SCRIPT));
-  // Both scripts resolve their connection string through the shared helper
-  // (BRAWUKA-747), so the scratch checkout carries it too.
-  fs.copyFileSync(
-    path.join(REPO_ROOT, "scripts/devops/lib/db-url.sh"),
-    path.join(devops, "lib", "db-url.sh"),
-  );
+  // Both scripts resolve their connection string and release boundary through
+  // the shared helpers (BRAWUKA-747, BRAWUKA-1091), so the scratch checkout
+  // carries them too.
+  for (const lib of ["db-url.sh", "release-boundary.sh"]) {
+    fs.copyFileSync(
+      path.join(REPO_ROOT, "scripts/devops/lib", lib),
+      path.join(devops, "lib", lib),
+    );
+  }
   // The prod pipeline runs the migration runner from the checkout; the stub for
   // `node` only needs the file to exist.
   fs.mkdirSync(scratchPath("repo/web/scripts"), { recursive: true });
@@ -132,6 +135,9 @@ interface ScriptRun {
 }
 
 const CLEARED_ENV: Record<string, undefined> = {
+  AUTH_IMAGE: undefined,
+  AUTH_SWARM_SERVICE: undefined,
+  AUTH_CONTAINER_NAME: undefined,
   CF_ACCESS_CLIENT_ID: undefined,
   CF_ACCESS_CLIENT_SECRET: undefined,
   STAGING_DOMAIN: undefined,

@@ -138,6 +138,11 @@ const CLEARED_ENV = [
   "DIRECT_URL",
   "CF_ACCESS_CLIENT_ID",
   "CF_ACCESS_CLIENT_SECRET",
+  // A developer's auth pin must not make the migration suite reach for a
+  // container that this fixture never provides.
+  "AUTH_IMAGE",
+  "AUTH_SWARM_SERVICE",
+  "AUTH_CONTAINER_NAME",
   "R2_ACCESS_KEY_ID",
   "R2_SECRET_ACCESS_KEY",
   "R2_ENDPOINT",

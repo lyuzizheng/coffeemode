@@ -5,20 +5,23 @@
 # Lifecycle:    docs/devops/LIFECYCLE.md
 #
 # Reverts production stack to the state immediately before the release being undone:
-#   1. Release-boundary resolution (releases.log -> target image + that release's own snapshot)
+#   1. Release-boundary resolution (releases.log -> target image, auth image, snapshot)
 #   2. Reverts application container image digest via compose / Dokploy
 #   3. Restores database schema and data from snapshot via ./restore.sh --env prod
-#   4. Post-rollback automated health check and smoke test verification
+#   4. Restores the auth boundary (or stops auth when the boundary predates it)
+#   5. Post-rollback automated health check and smoke test verification
 #
 # releases.log rows are written by upgrade-prod.sh AFTER a release lands:
-#     <UTC timestamp>|<image tag>|<snapshot taken before that release's migrations>
-# Row k therefore pairs image row[k-1].tag with snapshot row[k]: the snapshot is
-# the boundary OF release k, and only the previous image ran against it. A tag
-# recorded more than once resolves to its newest occurrence, and an unresolvable
-# pairing aborts instead of falling back to an older archive or boundary.
-# Step 2 applies the resolved image and verifies that the container reports that
-# whole reference — a digest pin of it is accepted — before Step 3 restores the
-# snapshot.
+#     <UTC timestamp>|<image tag>|<auth image>|<snapshot taken before that release's migrations>
+# Row k therefore pairs image row[k-1].tag (and auth row[k-1].auth) with snapshot
+# row[k]: the snapshot is the boundary OF release k, and only the previous pair
+# ran against it. Rows written before BRAWUKA-1091 carry three fields
+# (<timestamp>|<image tag>|<snapshot>) and resolve as a boundary without auth.
+# A tag recorded more than once resolves to its newest occurrence, and an
+# unresolvable pairing aborts instead of falling back to an older archive or
+# boundary. Step 2 applies the resolved image and verifies that the container
+# reports that whole reference — a digest pin of it is accepted — before Step 3
+# restores the snapshot.
 #
 # Usage:
 #   ./rollback-prod.sh [options]
@@ -29,6 +32,9 @@
 #   -t, --image-tag <tag> Target previous image the rollback RUNS — not the release being undone
 #                         (default: the image recorded before the latest release); a repeated tag
 #                         resolves to its newest occurrence
+#   --auth-image <ref>    Auth boundary to RUN: `<repo>@sha256:<digest>`, or `none`
+#                         to stop auth. Default: the auth image recorded for the
+#                         target boundary; an old row without one stops auth
 #   --plan-only           Resolve and print the rollback plan, then exit without touching anything
 #   --yes                 Bypass confirmation prompt
 #   --skip-smoke          Skip post-rollback smoke tests
@@ -47,11 +53,15 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
+# shellcheck source=lib/release-boundary.sh
+source "${SCRIPT_DIR}/lib/release-boundary.sh"
+
 # ------------------------------------------------------------------------------
 # Defaults & CLI Argument Parsing
 # ------------------------------------------------------------------------------
 BACKUP_FILE=""
 IMAGE_TAG="previous"
+AUTH_IMAGE_OVERRIDE=""
 CONFIRM_FLAG=false
 SKIP_SMOKE=false
 DRY_RUN=false
@@ -73,6 +83,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     -t|--image-tag)
       IMAGE_TAG="${2:?Error: --image-tag requires an image tag}"
+      shift 2
+      ;;
+    --auth-image)
+      AUTH_IMAGE_OVERRIDE="${2:?Error: --auth-image requires a digest reference or 'none'}"
       shift 2
       ;;
     --yes)
@@ -116,31 +130,36 @@ error() { echo -e "${BOLD}${RED}[ERROR]${NC} $*" >&2; }
 stage() { echo -e "\n${BOLD}${CYAN}=== $* ===${NC}"; }
 
 # ------------------------------------------------------------------------------
-# STEP 1: Release-Boundary Resolution (target image + boundary snapshot)
+# STEP 1: Release-Boundary Resolution (target image + auth image + snapshot)
 # ------------------------------------------------------------------------------
-stage "Step 1/4: Release Boundary Identification"
+stage "Step 1/5: Release Boundary Identification"
 
 # upgrade-prod.sh appends one row per release, after that release lands:
-#     <UTC timestamp>|<image tag>|<snapshot taken before that release's migrations>
-# Row k therefore carries two different subjects: the snapshot is the database
-# boundary OF release k (data as of just before k), while the image that ran
-# against that boundary is release k-1's tag. Undoing release k pairs them
-# across rows; reading both fields from one row (pre-BRAWUKA-724) restored data
-# one release older than the image it was restored under.
+#     <UTC timestamp>|<image tag>|<auth image>|<snapshot taken before that release>
+# Row k therefore carries different subjects: the snapshot is the database
+# boundary OF release k (data as of just before k), while the web and auth
+# images that ran against that boundary are release k-1's pair. Undoing release
+# k pairs them across rows; reading both fields from one row (pre-BRAWUKA-724)
+# restored data one release older than the image it was restored under.
 # (local backup dir; legacy docker volume path removed BRAWUKA-241)
 RELEASE_LOG="${REPO_ROOT}/backups/prod/releases.log"
 
+# Validate the auth surface here, before the web revert and the database
+# restore: a typo must fail on a stack that has not been mutated yet.
+ENV_FILE="${REPO_ROOT}/deploy/dokploy/.env.prod"
+AUTH_COMPOSE_ENV_FILE="${AUTH_COMPOSE_ENV_FILE:-$ENV_FILE}"
+if ! auth_release_config "prod" "$REPO_ROOT" "${AUTH_SURFACE:-compose}"; then
+  error "AUTH_SURFACE must be 'compose' (default) or 'swarm'."
+  exit 1
+fi
+
+release_history_load "$RELEASE_LOG"
 ROW_TAGS=()
 ROW_SNAPSHOTS=()
-
-if [[ -f "$RELEASE_LOG" ]]; then
-  while IFS='|' read -r row_ts row_tag row_snapshot _rest || [[ -n "${row_tag:-}" ]]; do
-    [[ -n "${row_tag:-}" ]] || continue
-    ROW_TAGS+=("$row_tag")
-    ROW_SNAPSHOTS+=("${row_snapshot:-}")
-  done < "$RELEASE_LOG"
+if (( RELEASE_COUNT > 0 )); then
+  ROW_TAGS=("${RELEASE_TAGS[@]}")
+  ROW_SNAPSHOTS=("${RELEASE_SNAPSHOTS[@]}")
 fi
-RELEASE_COUNT="${#ROW_TAGS[@]}"
 
 # Newest row whose column ($1 = tag | snapshot) equals $2, else -1.
 # Newest, not first: a tag identifies an image, not a deployment — upgrade-prod.sh
@@ -165,21 +184,29 @@ history_row_index() {
 
 TARGET_TAG=""
 TARGET_SNAPSHOT=""
+# Row whose recorded auth image ran against the target boundary. Empty means
+# the pairing does not identify a web release row (manual pairing).
+AUTH_WEB_ROW=""
 IMAGE_REQUESTED=false
 if [[ -n "$IMAGE_TAG" && "$IMAGE_TAG" != "previous" ]]; then
   IMAGE_REQUESTED=true
 fi
 
 if [[ -n "$BACKUP_FILE" && "$IMAGE_REQUESTED" == true ]]; then
-  # Both sides named explicitly: the operator owns the pairing, nothing is derived.
+  # Both sides named explicitly: the operator owns the pairing. The auth image
+  # resolves from the named image's newest row when it is recorded (the
+  # upgrade failure trap pairs an unrecorded snapshot with the last release);
+  # otherwise the caller must state it with --auth-image.
   TARGET_TAG="$IMAGE_TAG"
   TARGET_SNAPSHOT="$BACKUP_FILE"
+  AUTH_WEB_ROW="$(history_row_index tag "$TARGET_TAG")"
 elif [[ -n "$BACKUP_FILE" ]]; then
   # Snapshot only: the image that must run against it is the one recorded just before it.
   SNAPSHOT_ROW="$(history_row_index snapshot "$BACKUP_FILE")"
   if [[ "$SNAPSHOT_ROW" -ge 1 ]]; then
     TARGET_TAG="${ROW_TAGS[$((SNAPSHOT_ROW - 1))]}"
     TARGET_SNAPSHOT="$BACKUP_FILE"
+    AUTH_WEB_ROW=$((SNAPSHOT_ROW - 1))
   elif [[ "$SNAPSHOT_ROW" -eq 0 ]]; then
     error "Snapshot ${BACKUP_FILE} is the first deployment's boundary: no earlier image exists."
     error "Pass --image-tag <tag> to state which image must run against it."
@@ -203,6 +230,7 @@ elif [[ "$IMAGE_REQUESTED" == true ]]; then
   if [[ "$IMAGE_ROW" -ge 0 && "$IMAGE_ROW" -lt $((RELEASE_COUNT - 1)) ]]; then
     TARGET_TAG="$IMAGE_TAG"
     TARGET_SNAPSHOT="${ROW_SNAPSHOTS[$((IMAGE_ROW + 1))]}"
+    AUTH_WEB_ROW="$IMAGE_ROW"
     if [[ -z "$TARGET_SNAPSHOT" ]]; then
       error "Release ${ROW_TAGS[$((IMAGE_ROW + 1))]} recorded no boundary snapshot (--force-skip-backup)."
       error "Pass --backup-file <path> to name the snapshot to restore."
@@ -235,6 +263,33 @@ else
     exit 1
   fi
   TARGET_TAG="${ROW_TAGS[$((RELEASE_COUNT - 2))]}"
+  AUTH_WEB_ROW=$((RELEASE_COUNT - 2))
+fi
+
+# Auth boundary: restore the digest recorded for the web target row, stop auth
+# when that boundary predates the container, or leave it untouched when a
+# manual pairing names no recorded row. --auth-image overrides all of it.
+AUTH_STATE="keep"
+TARGET_AUTH=""
+if [[ -n "$AUTH_WEB_ROW" && "$AUTH_WEB_ROW" -ge 0 ]]; then
+  TARGET_AUTH="$(release_history_auth_at "$AUTH_WEB_ROW")"
+  if [[ -n "$TARGET_AUTH" ]]; then
+    AUTH_STATE="restore"
+  else
+    AUTH_STATE="stop"
+  fi
+fi
+if [[ -n "$AUTH_IMAGE_OVERRIDE" ]]; then
+  if [[ "$AUTH_IMAGE_OVERRIDE" == "none" ]]; then
+    AUTH_STATE="stop"
+    TARGET_AUTH=""
+  elif auth_digest_valid "$AUTH_IMAGE_OVERRIDE" && ! auth_digest_is_placeholder "$AUTH_IMAGE_OVERRIDE"; then
+    AUTH_STATE="restore"
+    TARGET_AUTH="$AUTH_IMAGE_OVERRIDE"
+  else
+    error "--auth-image must be an immutable <repo>@sha256:<64 hex> digest, or 'none' to stop auth."
+    exit 1
+  fi
 fi
 
 BACKUP_FILE="$TARGET_SNAPSHOT"
@@ -253,6 +308,11 @@ if [ "$PLAN_ONLY" = true ]; then
   echo ""
   echo "Resolved rollback plan:"
   echo "  image_tag: ${TARGET_TAG}"
+  case "$AUTH_STATE" in
+    restore) echo "  auth_image: ${TARGET_AUTH}" ;;
+    stop) echo "  auth_image: none" ;;
+    *) echo "  auth_image: unchanged" ;;
+  esac
   echo "  snapshot:  ${BACKUP_FILE}"
   exit 0
 fi
@@ -263,6 +323,11 @@ echo -e "${BOLD}${RED}PRODUCTION INSTANT ROLLBACK REQUESTED${NC}"
 echo "Target Environment: production"
 echo "Target Snapshot:    ${BACKUP_FILE}"
 echo "Target Image Tag:   ${TARGET_TAG}"
+case "$AUTH_STATE" in
+  restore) echo "Target Auth Image:  ${TARGET_AUTH}" ;;
+  stop) echo "Target Auth Image:  none (stop auth)" ;;
+  *) echo "Target Auth Image:  unchanged (manual pairing)" ;;
+esac
 echo "=============================================================================="
 
 # Confirmation prompt
@@ -277,8 +342,10 @@ fi
 # ------------------------------------------------------------------------------
 # STEP 2: Revert Application Container
 # ------------------------------------------------------------------------------
-stage "Step 2/4: Reverting Application Container"
+stage "Step 2/5: Reverting Application Container"
 
+# Recorded once so the web step uses the same Docker surface.
+SWARM_STATE="inactive"
 PROD_IMAGE_REPO="coffeemode-web-prod"
 SWARM_SERVICE="coffeemode-prod_web-prod"
 CONTAINER_NAME="coffeemode-web-prod"
@@ -316,7 +383,6 @@ if [ "$DRY_RUN" = false ]; then
     APPLIED_IMAGE="$(docker service inspect --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' "$SWARM_SERVICE" 2>/dev/null || echo "")"
   else
     log "Recreating container with IMAGE_TAG=${TARGET_TAG} via Docker Compose..."
-    ENV_FILE="${REPO_ROOT}/deploy/dokploy/.env.prod"
     COMPOSE_ENV_ARGS=()
     if [[ -f "$ENV_FILE" ]]; then
       COMPOSE_ENV_ARGS=(--env-file "$ENV_FILE")
@@ -342,7 +408,7 @@ fi
 # ------------------------------------------------------------------------------
 # STEP 3: Restore Database from Pre-Migration Snapshot
 # ------------------------------------------------------------------------------
-stage "Step 3/4: Restoring Production Database from Snapshot"
+stage "Step 3/5: Restoring Production Database from Snapshot"
 
 log "Executing database restoration via restore.sh..."
 # --recreate is required: pg_restore --clean over the populated production
@@ -358,9 +424,43 @@ fi
 ok "Database restored to pre-migration state."
 
 # ------------------------------------------------------------------------------
-# STEP 4: Post-Rollback Health & Smoke Test Verification
+# STEP 4: Restore the Auth Boundary
 # ------------------------------------------------------------------------------
-stage "Step 4/4: Post-Rollback Verification"
+# The database is now at the boundary. The auth image must match it: restore
+# the digest recorded for the target web row, or stop auth when the boundary
+# predates the container. Either way this lands before verification, so a
+# rollback never reports success with the wrong auth image running.
+stage "Step 4/5: Restoring the Auth Boundary"
+
+if [ "$DRY_RUN" = true ]; then
+  case "$AUTH_STATE" in
+    restore) ok "[DRY-RUN] Auth image ${TARGET_AUTH} would be applied to ${AUTH_CONTAINER_NAME}." ;;
+    stop) ok "[DRY-RUN] ${AUTH_CONTAINER_NAME} would be stopped (boundary predates auth)." ;;
+    *) ok "[DRY-RUN] Auth boundary unchanged (manual pairing)." ;;
+  esac
+else
+  case "$AUTH_STATE" in
+    restore)
+      if ! auth_apply_boundary ensure "$TARGET_AUTH" \
+        "The restored database and the auth image must match; refusing to report a verified rollback."; then
+        exit 1
+      fi
+      ;;
+    stop)
+      if ! auth_apply_boundary stop; then
+        exit 1
+      fi
+      ;;
+    *)
+      warn "Auth boundary is unknown for this manual pairing; auth left untouched. Pass --auth-image <digest|none> to pin it."
+      ;;
+  esac
+fi
+
+# ------------------------------------------------------------------------------
+# STEP 5: Post-Rollback Health & Smoke Test Verification
+# ------------------------------------------------------------------------------
+stage "Step 5/5: Post-Rollback Verification"
 
 if [ "$SKIP_SMOKE" = false ]; then
   if [ "$DRY_RUN" = false ]; then
@@ -384,6 +484,7 @@ echo "==========================================================================
 echo -e "${BOLD}${GREEN}Production Rollback Completed Successfully!${NC}"
 echo "=============================================================================="
 echo "Restored Snapshot: ${BACKUP_FILE}"
+echo "Restored Auth:     $([[ "$AUTH_STATE" == "restore" ]] && echo "${TARGET_AUTH}" || echo "none")"
 echo "Status:            Operational & Verified"
 echo "URL:               https://${PROD_DOMAIN:-cafemood.app}"
 echo "=============================================================================="

@@ -2,9 +2,9 @@
  * Standalone Better Auth service configuration (BRAWUKA-1082, ADR-0011).
  *
  * One process per environment. It owns the `auth_*` tables and the Google
- * OAuth round-trip; the web app and Traefik route `/api/auth/*` to it on the
- * SAME public origin, so cookies stay host-only and OAuth callback URLs do not
- * change. The service is reachable on the internal Docker network only.
+ * OAuth round-trip; the web passthrough route forwards `/api/auth/*` to it on
+ * the SAME public origin, so cookies stay host-only and OAuth callback URLs do
+ * not change. The service is reachable on the internal Docker network only.
  *
  * Identity rules are enforced here, before any auth row is written:
  *   - only an invited `beta_allowlist` address may create/link/sign in;

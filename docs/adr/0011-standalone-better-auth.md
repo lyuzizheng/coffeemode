@@ -123,6 +123,8 @@ Google sign-in stays the only provider.
   the digest.
 - `deploy/dokploy/docker-compose.{staging,prod}.yml` define `auth-staging` /
   `auth-prod` with no published port, a `/health` check, and the path router.
+  Those whole-stack files are manual/local only; the deployed auth-only
+  Compose project has no router and no published port (BRAWUKA-1093).
 - Auth secrets split by owner action (BRAWUKA-1102): `BETTER_AUTH_URL` and
   `BETTER_AUTH_SECRET` live in `.env.auth.staging` / `.env.auth.prod`, mounted
   only into the auth container. `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are

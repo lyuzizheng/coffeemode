@@ -12,7 +12,7 @@
 #      databases live in Dokploy Postgres (ADR-0010), no local postgres containers
 #   5. Database schema migration bootstrapping over DIRECT_URL (session)
 #   6. Initial seed bootstrapping (CafeMood service account & base data)
-#   7. Web + standalone auth container deployment behind Traefik
+#   7. Web + standalone auth container deployment
 #   8. Automated post-bootstrap smoke test verification
 #
 # Usage:

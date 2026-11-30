@@ -8,10 +8,12 @@ export const dynamic = "force-dynamic";
 /**
  * Same-origin passthrough to the standalone auth service (BRAWUKA-1082).
  *
- * In deployed environments Traefik routes `/api/auth/*` directly to the auth
- * container; this handler is the local-development path (and a safety net if
- * the route rule is missing). It forwards method, query, body, cookies, and
- * every `Set-Cookie` unchanged, so the browser sees one origin either way.
+ * This handler is the deployed path for `/api/auth/*`: the auth-only Compose
+ * project has no Traefik router and no published port (BRAWUKA-1093), so the
+ * browser reaches the auth service only through this route, which forwards to
+ * `AUTH_SERVICE_URL` (`http://auth-<env>:3001`). It forwards method, query,
+ * body, cookies, and every `Set-Cookie` unchanged, so the browser sees one
+ * origin either way.
  *
  * The route sits outside `apiRoute()` on purpose: the auth service owns the
  * wire contract, status codes, and cookie writes, and the wrapper would

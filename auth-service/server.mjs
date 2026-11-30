@@ -2,9 +2,10 @@
 /**
  * HTTP entry for the standalone Better Auth service (BRAWUKA-1082).
  *
- * This process is NOT a general web server. Traefik routes only
- * `/api/auth/*` here on the public host; `/health` exists for the container
- * healthcheck on the internal network. Everything else is 404.
+ * This process is NOT a general web server. Only `/api/auth/*` is meant to
+ * reach it, forwarded by the web passthrough on the public origin; `/health`
+ * exists for the container healthcheck on the internal network. Everything
+ * else is 404.
  *
  * The public origin is `BETTER_AUTH_URL`. The request URL is rebuilt against
  * it instead of trusting the inbound Host header (Cloudflare does not strip

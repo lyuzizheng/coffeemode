@@ -38,10 +38,13 @@ Google sign-in stays the only provider.
 - `auth-service/` is a Node 22 process built from the `better-auth` npm
   package. It owns Google OAuth, the state/PKCE cookies, and the `auth_*`
   tables.
-- `auth-service/` is deployed once per environment on Dokploy. Traefik routes
-  `Host(<site>) && PathPrefix('/api/auth')` to it with a higher priority than
-  the web router. The browser therefore sees one origin for both the app and
-  auth.
+- `auth-service/` is deployed once per environment on Dokploy as an auth-only
+  Compose project (BRAWUKA-1093). It has no Traefik router and no published
+  port; it listens on `dokploy-network` as `auth-<env>:3001`. The browser
+  calls same-origin `/api/auth/*`, and the web passthrough
+  `web/app/api/auth/[...all]/route.ts` forwards the request to
+  `AUTH_SERVICE_URL` (`http://auth-<env>:3001`). The browser therefore sees
+  one origin for both the app and auth.
 - The web container does not receive `BETTER_AUTH_SECRET` or the Google client
   secret. It reaches the auth service only as `AUTH_SERVICE_URL` on the
   internal network, and only to start or end a sign-in.
@@ -120,6 +123,8 @@ Google sign-in stays the only provider.
   the digest.
 - `deploy/dokploy/docker-compose.{staging,prod}.yml` define `auth-staging` /
   `auth-prod` with no published port, a `/health` check, and the path router.
+  Those whole-stack files are manual/local only; the deployed auth-only
+  Compose project has no router and no published port (BRAWUKA-1093).
 - Auth secrets split by owner action (BRAWUKA-1102): `BETTER_AUTH_URL` and
   `BETTER_AUTH_SECRET` live in `.env.auth.staging` / `.env.auth.prod`, mounted
   only into the auth container. `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are

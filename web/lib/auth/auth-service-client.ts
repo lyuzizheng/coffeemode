@@ -6,10 +6,11 @@ import { resolveAuthServiceUrl } from "./env";
 /**
  * Thin client to the standalone auth service (BRAWUKA-1082).
  *
- * The service is reachable only on the internal network; Traefik routes the
- * browser's `/api/auth/*` calls to it on the same public origin. Server actions
- * call it directly and copy its `Set-Cookie` headers onto the browser response,
- * so the state/session cookies stay first-party.
+ * The service is reachable only on the internal network. The browser's
+ * `/api/auth/*` calls reach it through the same-origin passthrough in
+ * `app/api/auth/[...all]/route.ts`; server actions call it directly and copy
+ * its `Set-Cookie` headers onto the browser response, so the state/session
+ * cookies stay first-party.
  */
 export function authServiceUrl(): string | null {
   return resolveAuthServiceUrl() ?? null;

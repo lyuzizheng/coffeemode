@@ -13,8 +13,10 @@ project.
 
 ## Public contract
 
-- Same origin: Traefik routes `Host(<site>) && PathPrefix('/api/auth')` to
-  this container; everything else stays on `web`.
+- Same origin: the browser calls `/api/auth/*` on the web origin, and the web
+  passthrough `web/app/api/auth/[...all]/route.ts` forwards it here over
+  `AUTH_SERVICE_URL`. The deployed auth-only Compose project has no Traefik
+  router and no published port (BRAWUKA-1093); everything else stays on `web`.
 - OAuth callback: `https://<site>/auth/callback` (unchanged Google console
   registration). The web route forwards to `/api/auth/callback/google`.
 - Cookies: `cm_auth.session_token` (`__Secure-` on HTTPS), `HttpOnly`,

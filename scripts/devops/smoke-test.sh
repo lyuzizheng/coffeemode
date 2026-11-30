@@ -189,9 +189,9 @@ assert_test() {
 assert_test "Healthcheck endpoint (/api/health)" \
   "curl -fsS -m ${TIMEOUT} ${CF_HEADER_ARGS} -A \"${SMOKE_UA}\" '${BASE_URL}/api/health' | grep '\"ok\":true' && curl -fsS -m ${TIMEOUT} ${CF_HEADER_ARGS} -A \"${SMOKE_UA}\" '${BASE_URL}/api/health' | grep '\"version\":'"
 
-# 1b. Auth service routing (BRAWUKA-1082): Traefik must send /api/auth/* to
-# the standalone auth container, not the Next.js app. Better Auth's own `ok`
-# endpoint answers without a database read.
+# 1b. Auth service routing (BRAWUKA-1082): /api/auth/* must reach the
+# standalone auth container through the web passthrough route, not a Next.js
+# handler. Better Auth's own `ok` endpoint answers without a database read.
 assert_test "Auth service route (/api/auth/ok)" \
   "curl -fsS -m ${TIMEOUT} ${CF_HEADER_ARGS} -A \"${SMOKE_UA}\" '${BASE_URL}/api/auth/ok' | grep '\"ok\":true'"
 

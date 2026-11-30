@@ -6,7 +6,7 @@ import {
 import { OAUTH_PROVIDERS, type OAuthProvider } from "@/lib/auth/providers";
 import { isSafeReturnPath } from "@/lib/auth/safe-path";
 import { logError } from "@/lib/observability/server-log";
-import { getRedirectOrigin, isSameOrigin } from "@/lib/security/origin";
+import { getRedirectOrigin, isAllowedOrigin, isSameOrigin } from "@/lib/security/origin";
 
 export const runtime = "nodejs";
 
@@ -22,9 +22,30 @@ export const runtime = "nodejs";
  *
  * The redirect is 303, not 307: the form POST must become a GET to Google.
  * The safe return path and the allowed-origin check stay server-side.
+ *
+ * The callback origin is the validated `Origin` header (BRAWUKA-1113). The
+ * tunnel reaches Traefik over plain HTTP and Traefik re-sets
+ * `X-Forwarded-Proto: http` on that hop (ADR-0009), so `getRedirectOrigin`
+ * would build `http://staging.cafemood.app/` while the visitor is on
+ * `https://` — Better Auth refuses that callback with 403. A browser form POST
+ * always carries an allowlisted `Origin`, and it is the scheme the visitor
+ * actually used. `getRedirectOrigin` remains the fallback for requests without
+ * one.
  */
 const AUTH_START_PATH = "/api/auth/sign-in/social";
 const AUTH_ERROR_LOCATION = "/?auth=error";
+
+/**
+ * Callback origin for the sign-in hop. `isSameOrigin` has already accepted the
+ * request, so an allowlisted `Origin` is the browser's own origin. Anything
+ * else (no header, or a host outside the allowlist) stays on the header-derived
+ * path, which fails closed to `NEXT_PUBLIC_SITE_URL`.
+ */
+function callbackOrigin(request: Request): string | null {
+  const origin = request.headers.get("origin");
+  if (origin && isAllowedOrigin(origin)) return new URL(origin).origin;
+  return getRedirectOrigin(request);
+}
 
 function isProvider(value: FormDataEntryValue | null): value is OAuthProvider {
   return typeof value === "string" && (OAUTH_PROVIDERS as readonly string[]).includes(value);
@@ -53,7 +74,7 @@ export async function POST(request: Request): Promise<Response> {
   const provider = form?.get("provider") ?? null;
   if (!isProvider(provider)) return new Response(null, { status: 400 });
 
-  const origin = getRedirectOrigin(request);
+  const origin = callbackOrigin(request);
   if (!origin) return new Response(null, { status: 503 });
 
   const next = form?.get("next");

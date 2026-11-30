@@ -32,6 +32,9 @@ import {
 } from "../helpers/auth-db";
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
+const cookieWrites = vi.hoisted(
+  () => [] as Array<{ name: string; value: string; options?: Record<string, unknown> }>,
+);
 const requestState = vi.hoisted(() => ({ cookie: "" }));
 
 vi.mock("next/headers", () => ({
@@ -46,7 +49,12 @@ vi.mock("next/headers", () => ({
       return value === undefined ? undefined : { name, value };
     },
     getAll: () => Array.from(cookieJar.entries()).map(([name, value]) => ({ name, value })),
-    set: (name: string, value: string) => cookieJar.set(name, value),
+    set: (name: string, value: string, options?: Record<string, unknown>) => {
+      // Emulate a browser: Max-Age=0 removes the cookie.
+      if (options?.maxAge === 0) cookieJar.delete(name);
+      else cookieJar.set(name, value);
+      cookieWrites.push({ name, value, options });
+    },
     delete: (name: string) => cookieJar.delete(name),
   })),
 }));
@@ -84,6 +92,7 @@ describeBoundary("integration — Better Auth session contract (BRAWUKA-1082)", 
 
   beforeEach(async () => {
     cookieJar.clear();
+    cookieWrites.length = 0;
     requestState.cookie = "";
     await dbClient.query("delete from auth_session");
   });
@@ -198,6 +207,12 @@ describeBoundary("integration — Better Auth session contract (BRAWUKA-1082)", 
     expect(cookieJar.has("cm_auth.session_token")).toBe(false);
     expect(cookieJar.has("__Secure-cm_auth.session_token")).toBe(false);
     expect(cookieJar.has("cm_viewer")).toBe(false);
+    // A `__Secure-` deletion that omits Secure is ignored by the browser.
+    const prefixed = cookieWrites.find((write) => write.name === "__Secure-cm_auth.session_token");
+    expect(prefixed).toMatchObject({
+      value: "",
+      options: { path: "/", maxAge: 0, httpOnly: true, secure: true, sameSite: "lax" },
+    });
     expect(await getCurrentUser()).toBeNull();
   });
 });

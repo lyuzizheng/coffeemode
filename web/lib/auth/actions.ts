@@ -88,11 +88,24 @@ export async function signOut(
         logError({ route: "auth signOut local delete", error });
       }
     }
-    for (const name of sessionCookieNames()) cookieStore.delete(name);
   }
 
-  // The auth service clears its session cookie; the viewer tag is ours and is
-  // not HttpOnly, so the client cache key must be dropped explicitly.
+  // The browser must not keep a session cookie whatever the service copy did.
+  // `delete()` omits attributes, and a `__Secure-` name without `Secure` is
+  // dropped by the browser — so clear every name explicitly with its flag.
+  for (const name of sessionCookieNames()) {
+    cookieStore.set(name, "", {
+      path: "/",
+      maxAge: 0,
+      httpOnly: true,
+      sameSite: "lax",
+      secure: name.startsWith("__Secure-"),
+    });
+  }
+
+  // The viewer tag is ours, not HttpOnly, so the client cache key must be
+  // dropped explicitly. Its name carries no prefix; any Secure variant is the
+  // same cookie.
   cookieStore.delete(VIEWER_COOKIE);
 
   // The client clears the TanStack Query cache and IndexedDB persister after

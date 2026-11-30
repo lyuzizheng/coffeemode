@@ -47,9 +47,12 @@ async function checkSigninEntry({ base, createContext, attachErrorCollector, lab
       const page = await context.newPage();
       const checkErrors = attachErrorCollector(page, label, { path: "/profile", status: 200 }, consoleLines);
       await page.goto(`${base}/profile`, { waitUntil: "domcontentloaded" });
-      // The sign-in entry is a server-action form (SignInButton): the
-      // submit button and its provider payload prove the wiring without a
-      // click-through (no Google client exists in the E2E stack).
+      // The sign-in entry is a native form POST to the same-origin route
+      // `/auth/sign-in` (BRAWUKA-1110): the route, not a server action, puts
+      // the auth service's state cookie on the browser response. Asserting
+      // the form target here is what stops a regression back to a server
+      // action. No Google client exists in the E2E stack, so the submit is
+      // not clicked through.
       // BRAWUKA-789: `auth.providers` is the render contract — app.yaml
       // lists `google` only, so google is the visible primary and apple
       // must not exist in the DOM at all (a dead primary would fail here).
@@ -87,6 +90,15 @@ async function checkSigninEntry({ base, createContext, attachErrorCollector, lab
         .getAttribute("value")
         .catch(() => null);
       assert(providerValue === "google", "sign-in entry form carries no provider=google payload");
+      const signInForm = page.locator('form[action="/auth/sign-in"]');
+      assert(
+        (await signInForm.count()) === 1,
+        "sign-in entry is not a form POST to the same-origin /auth/sign-in route — the state cookie would be dropped",
+      );
+      assert(
+        (await signInForm.getAttribute("method")) === "post",
+        "sign-in entry form is not method=post",
+      );
       await shot(page, "auth-session", "signin-entry");
       checkErrors();
       return page;

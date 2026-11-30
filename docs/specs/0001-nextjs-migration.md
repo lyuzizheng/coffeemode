@@ -39,7 +39,8 @@ cafemood/  (repo directory `coffeemode/` keeps its pre-rename name; see ADR inde
         [id]/
           page.tsx          # Cafe detail (SSR deep link only: share/SEO)
       auth/
-        actions.ts          # OAuth sign-in / sign-out server actions
+        sign-in/
+          route.ts          # OAuth start: same-origin POST → auth-service redirect + state cookie
         callback/
           route.ts          # OAuth callback handler
       api/
@@ -70,7 +71,7 @@ cafemood/  (repo directory `coffeemode/` keeps its pre-rename name; see ADR inde
       layout/               # Header, FAB, onboarding
       ui/                   # HeroUI overrides / custom primitives
     lib/
-      auth/                 # Auth-service client + session verification + OAuth server actions
+      auth/                 # Auth-service client + session verification + sign-out action
       db/                   # Postgres query helpers (server-side only)
       images/               # Image-service client + sharp processor
       places/               # Server-only POI cache service client (proxies POI Worker; never calls Google directly)

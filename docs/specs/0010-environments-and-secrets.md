@@ -83,7 +83,10 @@ BRAWUKA-1082). It stores `auth_user`, `auth_session`, `auth_account`, and
 `web/app/api/auth/[...all]/route.ts` forwards it to `AUTH_SERVICE_URL`
 (`http://auth-<env>:3001`). The deployed auth-only project has no Traefik
 router and no published port (BRAWUKA-1093). OAuth callbacks keep the existing
-`/auth/callback` registration.
+`/auth/callback` registration. Sign-in starts with a same-origin
+`POST /auth/sign-in`; the route returns the auth service's redirect and copies
+its `Set-Cookie` headers onto it, so the browser stores the OAuth state cookie
+(BRAWUKA-1110).
 
 - **Local manual development**: run `auth-service` against the local Postgres
   (`AUTH_SERVICE_URL=http://localhost:3001`, `BETTER_AUTH_URL=http://localhost:3000`).

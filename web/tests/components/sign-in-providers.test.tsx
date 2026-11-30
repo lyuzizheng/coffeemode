@@ -24,13 +24,10 @@ vi.mock("next-intl", () => ({
   useTranslations: () => (key: string) => LABELS[key] ?? `trans_${key}`,
 }));
 
-// The server action module pulls next/headers; the submit path is covered by
-// the auth-session E2E gate and the auth-service tests — here only the form
-// payload matters.
-vi.mock("@/lib/auth/actions", () => ({
-  signIn: vi.fn(),
-  signOut: vi.fn(),
-}));
+// The sign-in entry is a native form POST to the same-origin route
+// (BRAWUKA-1110); the route behaviour is covered by
+// `tests/integration/auth-sign-in-route.integration.test.ts`. Here only the
+// form payload and target matter.
 
 // HeroUI Button → plain element exposing the variant contract as data-variant.
 vi.mock("@heroui/react", () => ({
@@ -92,9 +89,12 @@ describe("sign-in gates render enabled providers only", () => {
     expect(names(buttons)).toEqual(["Continue with Google"]);
     expect(variants(buttons)).toEqual(["primary"]);
     expect(screen.queryByRole("button", { name: /Apple/i })).not.toBeInTheDocument();
-    // The OAuth payload travels as a hidden form field on the server action.
-    const providerInput = document.querySelector('input[name="provider"]');
-    expect(providerInput).toHaveAttribute("value", "google");
+    // BRAWUKA-1110: the OAuth start is a native POST to the same-origin route,
+    // so the browser — not a server action — stores the auth service's state
+    // cookie. The provider travels as a hidden field.
+    const form = document.querySelector('form[action="/auth/sign-in"]');
+    expect(form).toHaveAttribute("method", "post");
+    expect(document.querySelector('input[name="provider"]')).toHaveAttribute("value", "google");
   });
 
   it("google-only config: ProfileGate renders one primary Google button, no Apple", () => {

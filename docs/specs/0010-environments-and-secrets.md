@@ -79,8 +79,11 @@ the dev loop stays offline-capable and can never write shared staging rows.
 Auth runs in a standalone Better Auth container per environment (ADR-0011,
 BRAWUKA-1082). It stores `auth_user`, `auth_session`, `auth_account`, and
 `auth_verification` in the environment's own Postgres. The browser talks to
-`/api/auth/*` on the same origin; Traefik routes that path to the auth
-container. OAuth callbacks keep the existing `/auth/callback` registration.
+`/api/auth/*` on the same origin; the web passthrough route
+`web/app/api/auth/[...all]/route.ts` forwards it to `AUTH_SERVICE_URL`
+(`http://auth-<env>:3001`). The deployed auth-only project has no Traefik
+router and no published port (BRAWUKA-1093). OAuth callbacks keep the existing
+`/auth/callback` registration.
 
 - **Local manual development**: run `auth-service` against the local Postgres
   (`AUTH_SERVICE_URL=http://localhost:3001`, `BETTER_AUTH_URL=http://localhost:3000`).
@@ -100,8 +103,10 @@ container. OAuth callbacks keep the existing `/auth/callback` registration.
 - **Secrets**: `BETTER_AUTH_SECRET` lives in the auth container's mounted
   `.env.auth.staging` / `.env.auth.prod`. `GOOGLE_CLIENT_ID` and
   `GOOGLE_CLIENT_SECRET` are the auth Compose project's environment (the
-  Dokploy Environment tab of `coffeemode-auth-<env>`), not the mounted file
-  (BRAWUKA-1102). The web container receives `AUTH_SERVICE_URL` and
+  Dokploy Environment tab of `coffeemode-auth-<env>`) for the deployed
+  auth-only project, not its mounted file (BRAWUKA-1102); a manual whole-stack
+  run reads them from `.env.auth.<env>` (`deploy/dokploy/README.md`). The web
+  container receives `AUTH_SERVICE_URL` and
   `BETTER_AUTH_URL`, never the signing or provider secret. No `NEXT_PUBLIC_*`
   variable carries a secret.
 - **Image provenance**: `auth-image.yml` builds one image from
@@ -176,7 +181,7 @@ container. OAuth callbacks keep the existing `/auth/callback` registration.
 | Secret | Lives in | Never in |
 | --- | --- | --- |
 | `BETTER_AUTH_SECRET` | auth container env only (`deploy/dokploy/.env.auth.<env>`, mounted) | web container, client bundle, `NEXT_PUBLIC_*`, prompts, committed files |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `coffeemode-auth-<env>` Compose project environment (Dokploy Environment tab); not the mounted file (BRAWUKA-1102) | `.env.auth.<env>`, web container, client bundle, `NEXT_PUBLIC_*`, prompts, committed files |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `coffeemode-auth-<env>` Compose project environment (Dokploy Environment tab) for the deployed auth-only project; `.env.auth.<env>` only for a manual whole-stack run (`deploy/dokploy/README.md`, BRAWUKA-1102) | web container, client bundle, `NEXT_PUBLIC_*`, prompts, committed files |
 | prod `DATABASE_URL`/`DIRECT_URL` | Dokploy prod env, GH Environment `production` | local `.env`, client bundle, `NEXT_PUBLIC_*` |
 | staging `DATABASE_URL` / `STAGING_DATABASE_URL` | Dokploy staging env, GH Environment `staging` | client bundle, `NEXT_PUBLIC_*`, prompts, committed files |
 | `AUTH_IMAGE` digest, `AUTH_SERVICE_URL` | Dokploy env / compose | — (non-secret routing values) |

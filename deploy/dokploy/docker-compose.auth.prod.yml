@@ -1,0 +1,70 @@
+# CafeMood Production — Auth-only Dokploy Compose project (BRAWUKA-1093)
+#
+# Deploy this file as its own Dokploy Compose project (`coffeemode-auth-prod`)
+# at the production cutover, not as part of `docker-compose.prod.yml`. That
+# whole-stack file also declares `web-prod`, `db-prod` and `cloudflared-prod`:
+# deploying it next to the live stack would start a second web container and a
+# second tunnel connector, and its auth service joins a `traefik-net` that does
+# not exist on the host.
+#
+# First cutover is internal-only: no Traefik router and no published port.
+# `/api/auth/*` reaches this service through the web app's same-origin
+# passthrough (`web/app/api/auth/[...all]/route.ts`), so the web Dokploy
+# application needs only `AUTH_SERVICE_URL=http://auth-prod:3001`.
+#
+# Compose project environment (set these in the Dokploy Compose service's
+# Environment tab, or pass a file with `--env-file` when running manually):
+#   AUTH_IMAGE        reviewed `ghcr.io/...@sha256:<digest>` (required)
+#   DATABASE_URL      same database the web application uses (required)
+#   SERVICE_ACCOUNT_ID  optional; must equal the web app's value when overridden
+#
+# `.env.auth.prod` is the mounted secret file. It is the only source of
+# `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID` and
+# `GOOGLE_CLIENT_SECRET`; never copy those into the project environment.
+#
+# Manual render:
+#   AUTH_IMAGE=<digest> DATABASE_URL=<url> \
+#     docker compose -f docker-compose.auth.prod.yml \
+#       --env-file .env.auth.prod config
+services:
+  auth-prod:
+    # Pinned release digest (BRAWUKA-1083 Option A): CI builds this image from
+    # auth-service/Dockerfile and both environments deploy the same digest.
+    image: ${AUTH_IMAGE:?AUTH_IMAGE must be the reviewed auth-service digest}
+    restart: unless-stopped
+    env_file:
+      - .env.auth.prod
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      HOST: 0.0.0.0
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in the auth compose project environment}
+      # Must match the web app's SERVICE_ACCOUNT_ID (BRAWUKA-1090): the
+      # identity-backfill guard treats every profile without an auth row as
+      # orphaned except this one. The default reproduces migration 0016.
+      SERVICE_ACCOUNT_ID: ${SERVICE_ACCOUNT_ID:-00000000-0000-4000-a000-000000000001}
+    networks:
+      dokploy-network:
+        aliases:
+          - auth-prod
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3001/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+        reservations:
+          cpus: "0.20"
+          memory: 128M
+
+networks:
+  # External by design: this is the network the live web Dokploy application
+  # and Traefik already use. The alias above is the DNS name the passthrough
+  # resolves.
+  dokploy-network:
+    external: true

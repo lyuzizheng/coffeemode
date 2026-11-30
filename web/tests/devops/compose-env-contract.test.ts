@@ -15,7 +15,6 @@ const REPO_ROOT = path.resolve(__dirname, "../../..");
 const DEPLOY = path.join(REPO_ROOT, "deploy/dokploy");
 const APP_ENV = path.join(DEPLOY, ".env.prod.example");
 const DB_ENV = path.join(DEPLOY, ".env.prod.db.example");
-const AUTH_ENV = path.join(DEPLOY, ".env.auth.prod.example");
 const STAGING_APP_ENV = path.join(DEPLOY, ".env.staging.example");
 const COMPOSE = path.join(DEPLOY, "docker-compose.prod.yml");
 const STAGING_COMPOSE = path.join(DEPLOY, "docker-compose.staging.yml");
@@ -172,22 +171,16 @@ describe("prod compose environment contract", () => {
     expect(references.length).toBe(1);
   });
 
-  it("keeps auth secrets out of the app env file and pins the mounted split", () => {
+  it("keeps auth secrets out of the app env file", () => {
     const appKeys = envKeys(APP_ENV);
     for (const key of AUTH_SECRET_KEYS) {
       expect(appKeys, `${key} must not be in .env.prod: that file is passed to web-prod`).not.toContain(key);
     }
     expect(appKeys).toContain("AUTH_SERVICE_URL");
-    const authKeys = envKeys(AUTH_ENV);
-    for (const key of ["BETTER_AUTH_URL", "BETTER_AUTH_SECRET"]) {
-      expect(authKeys, `${key} must be declared in .env.auth.prod`).toContain(key);
-    }
-    // BRAWUKA-1102: the deployed auth Compose project reads the Google pair
-    // from its project environment (the Dokploy Environment tab), so the
-    // mounted example no longer declares it. The whole-stack fixture above
-    // still passes the pair through the mounted file for a manual run.
-    expect(authKeys).not.toContain("GOOGLE_CLIENT_ID");
-    expect(authKeys).not.toContain("GOOGLE_CLIENT_SECRET");
+    // BRAWUKA-1108: the deployed auth-only project reads every auth value from
+    // its own Compose project environment and mounts no file. The whole-stack
+    // files remain manual/local only and keep their env_file mount (asserted
+    // above). auth-compose-app.test.ts pins the auth-only artifact.
   });
 
   it.skipIf(!hasDocker)("fails closed when the auth env file is missing", () => {

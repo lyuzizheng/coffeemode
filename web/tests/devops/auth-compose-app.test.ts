@@ -10,7 +10,9 @@ import { describe, expect, it } from "vitest";
  * per environment. The whole-stack files also declare web/tunnel (and prod db)
  * services and put auth on a `traefik-net` the host does not have, so they
  * cannot start next to the live stack. This suite pins the auth-only artifact:
- * one internal service, no ingress, mounted secrets, and the `auth-<env>` alias.
+ * one internal service, no ingress, the `auth-<env>` alias, and — BRAWUKA-1108
+ * — every auth value from the Compose project environment with no mounted
+ * secret file.
  */
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const DEPLOY = path.join(REPO_ROOT, "deploy/dokploy");
@@ -19,22 +21,18 @@ const WEB_META_SOURCE = path.join(REPO_ROOT, "web/lib/db/cafes/meta.ts");
 const NON_DEFAULT_SERVICE_ACCOUNT_ID = "8b6f0c3d-2a4e-4f5b-9c7d-1e2f3a4b5c6d";
 const AUTH_IMAGE = `ghcr.io/example/coffeemode-auth@sha256:${"a".repeat(64)}`;
 const DATABASE_URL = "postgres://app:stub@db.invalid:5432/coffeemode?sslmode=disable";
-/** The mounted `.env.auth.<env>` file: public URL and signing secret only. */
-const AUTH_FILE_VALUES = {
+/**
+ * BRAWUKA-1108: all four auth values are credentials of the auth Compose
+ * project. The Dokploy Environment tab is the only source; the project mounts
+ * no file, so the repo checkout carries no secret.
+ */
+const AUTH_VALUES = {
   BETTER_AUTH_URL: "https://auth.invalid",
   BETTER_AUTH_SECRET: "auth-signing-secret-value",
-} as const;
-/**
- * BRAWUKA-1102: the Google pair is a credential of the auth Compose project,
- * not of the mounted `.env.auth.<env>` file. The Dokploy Environment tab is the
- * only place an operator sets it.
- */
-const GOOGLE_VALUES = {
   GOOGLE_CLIENT_ID: "synthetic-google-client-id",
   GOOGLE_CLIENT_SECRET: "google-client-secret-value",
 } as const;
-const GOOGLE_KEYS = Object.keys(GOOGLE_VALUES) as Array<keyof typeof GOOGLE_VALUES>;
-const FILE_ONLY_SECRET_KEYS = ["BETTER_AUTH_SECRET"];
+const AUTH_KEYS = Object.keys(AUTH_VALUES) as Array<keyof typeof AUTH_VALUES>;
 
 /** The single default UUID both services use; never duplicated in this file. */
 function readDefaultServiceAccountId(file: string): string {
@@ -132,7 +130,7 @@ function composeText(environment: Environment): string {
   return fs.readFileSync(path.join(DEPLOY, environment.file), "utf8");
 }
 
-/** Split fixture: project `.env` for interpolation plus the mounted auth env. */
+/** Project environment fixture: the only source of every auth value. */
 function writeFixture(
   tmp: string,
   environment: Environment,
@@ -140,32 +138,22 @@ function writeFixture(
     authImage = AUTH_IMAGE,
     databaseUrl = DATABASE_URL,
     serviceAccountId,
-    googleClientId = GOOGLE_VALUES.GOOGLE_CLIENT_ID,
-    googleClientSecret = GOOGLE_VALUES.GOOGLE_CLIENT_SECRET,
-    includeAuthEnv = true,
+    omitAuthKey,
   }: {
     authImage?: string;
     databaseUrl?: string;
     serviceAccountId?: string;
-    /** `null` omits the key, which is how a missing project credential renders. */
-    googleClientId?: string | null;
-    googleClientSecret?: string | null;
-    includeAuthEnv?: boolean;
+    /** Omits one auth key, which is how a missing project credential renders. */
+    omitAuthKey?: keyof typeof AUTH_VALUES;
   } = {},
 ): void {
   fs.copyFileSync(path.join(DEPLOY, environment.file), path.join(tmp, environment.file));
   const projectEnv = [`AUTH_IMAGE=${authImage}`, `DATABASE_URL=${databaseUrl}`];
-  if (googleClientId !== null) projectEnv.push(`GOOGLE_CLIENT_ID=${googleClientId}`);
-  if (googleClientSecret !== null) projectEnv.push(`GOOGLE_CLIENT_SECRET=${googleClientSecret}`);
+  for (const [key, value] of Object.entries(AUTH_VALUES)) {
+    if (key !== omitAuthKey) projectEnv.push(`${key}=${value}`);
+  }
   if (serviceAccountId) projectEnv.push(`SERVICE_ACCOUNT_ID=${serviceAccountId}`);
   fs.writeFileSync(path.join(tmp, ".env"), `${projectEnv.join("\n")}\n`);
-  if (includeAuthEnv) {
-    const entries = Object.entries(AUTH_FILE_VALUES);
-    fs.writeFileSync(
-      path.join(tmp, `.env.auth.${environment.env}`),
-      `${entries.map(([key, value]) => `${key}=${value}`).join("\n")}\n`,
-    );
-  }
 }
 
 function render(tmp: string, environment: Environment, projectEnvFile = ".env"): RenderedConfig {
@@ -185,6 +173,10 @@ function render(tmp: string, environment: Environment, projectEnvFile = ".env"):
   );
   return JSON.parse(rendered) as RenderedConfig;
 }
+
+const MISSING_AUTH_CASES = ENVIRONMENTS.flatMap((environment) =>
+  AUTH_KEYS.map((key) => ({ environment, key, label: environment.env })),
+);
 
 describe("auth-only Dokploy compose project", () => {
   it("declares exactly one internal service per environment", () => {
@@ -210,6 +202,38 @@ describe("auth-only Dokploy compose project", () => {
     }
   });
 
+  it("reads every auth value from the project environment without a secret file", () => {
+    // BRAWUKA-1108: Dokploy clones the repo into `code/`; an untracked
+    // `.env.auth.<env>` disappears and a mounted env_file fails the deploy.
+    for (const environment of ENVIRONMENTS) {
+      const text = composeText(environment);
+      expect(text, "the auth project must not mount a secret file").not.toMatch(
+        /^\s+env_file:/m,
+      );
+      expect(text, "no auth secret file may be referenced").not.toContain(".env.auth");
+      for (const key of AUTH_KEYS) {
+        expect(text, `${key} must interpolate from the project environment`).toMatch(
+          new RegExp(`^ {6}${key}: \\$\\{${key}:\\?${key} must be set in the auth compose project environment\\}$`, "m"),
+        );
+        expect(text, `${key} must not carry a literal value`).not.toContain(AUTH_VALUES[key]);
+      }
+      expect(text, "the whole-stack files remain the only mounted-file path").not.toContain(
+        "env_file",
+      );
+    }
+  });
+
+  it("ships no auth env template", () => {
+    // Deleting the tracked examples removes the file dependency from the
+    // deploy path; a manual whole-stack run creates its file by hand.
+    for (const environment of ENVIRONMENTS) {
+      expect(
+        fs.existsSync(path.join(DEPLOY, `.env.auth.${environment.env}.example`)),
+        `${environment.env} must not ship an auth env template`,
+      ).toBe(false);
+    }
+  });
+
   it("keeps the SERVICE_ACCOUNT_ID default in sync with both source constants", () => {
     // BRAWUKA-1092 owns the whole-stack guard; this one covers the auth-only files.
     expect(
@@ -223,30 +247,13 @@ describe("auth-only Dokploy compose project", () => {
     }
   });
 
-  it("keeps the Google pair out of the mounted auth env examples", () => {
-    // BRAWUKA-1102: the Dokploy Environment tab supplies GOOGLE_CLIENT_ID and
-    // GOOGLE_CLIENT_SECRET. The mounted file documents only the signing pair.
-    for (const environment of ENVIRONMENTS) {
-      const example = fs.readFileSync(
-        path.join(DEPLOY, `.env.auth.${environment.env}.example`),
-        "utf8",
-      );
-      const keys = example
-        .split("\n")
-        .filter((line) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(line))
-        .map((line) => line.slice(0, line.indexOf("=")));
-      expect(keys, `${environment.env} example must not carry the Google pair`).toEqual([
-        "BETTER_AUTH_URL",
-        "BETTER_AUTH_SECRET",
-      ]);
-    }
-  });
-
   describe.skipIf(!hasDocker)("rendered contract", () => {
     it.each(ENVIRONMENTS)("renders one internal auth service for $env", (environment) => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
       try {
         writeFixture(tmp, environment);
+        // Clean-clone shape: no host file exists next to the compose file.
+        expect(fs.existsSync(path.join(tmp, `.env.auth.${environment.env}`))).toBe(false);
         const config = render(tmp, environment);
 
         expect(Object.keys(config.services)).toEqual([environment.service]);
@@ -262,9 +269,8 @@ describe("auth-only Dokploy compose project", () => {
           PORT: "3001",
           HOST: "0.0.0.0",
           DATABASE_URL,
+          ...AUTH_VALUES,
           SERVICE_ACCOUNT_ID: AUTH_SERVICE_DEFAULT_SERVICE_ACCOUNT_ID,
-          ...AUTH_FILE_VALUES,
-          ...GOOGLE_VALUES,
         });
 
         expect(service.networks).toEqual({
@@ -309,92 +315,47 @@ describe("auth-only Dokploy compose project", () => {
       }
     });
 
-    it.each(ENVIRONMENTS)("reads the Google pair from the project env for $env", (environment) => {
+    it.each(ENVIRONMENTS)("reads all four auth values from the project env for $env", (environment) => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
       try {
         writeFixture(tmp, environment);
         const config = render(tmp, environment);
         const service = config.services[environment.service];
-        const environmentKeys = Object.keys(service.environment ?? {});
-        // The Compose project environment is the only source of the Google pair.
-        expect(service.environment).toMatchObject(GOOGLE_VALUES);
-        // The mounted file is the only source of the signing secret.
-        expect(service.environment?.BETTER_AUTH_SECRET).toBe(AUTH_FILE_VALUES.BETTER_AUTH_SECRET);
-        expect(environmentKeys).toEqual(
+        // The Compose project environment is the only source of every auth value.
+        expect(service.environment).toMatchObject(AUTH_VALUES);
+        expect(Object.keys(service.environment ?? {})).toEqual(
           expect.arrayContaining([
             "NODE_ENV",
             "PORT",
             "HOST",
             "DATABASE_URL",
             "SERVICE_ACCOUNT_ID",
-            ...GOOGLE_KEYS,
+            ...AUTH_KEYS,
           ]),
         );
-        const text = composeText(environment);
-        for (const key of GOOGLE_KEYS) {
-          expect(text, `${key} must interpolate from the project environment`).toMatch(
-            new RegExp(`^ {6}${key}: \\$\\{${key}:\\?`, "m"),
-          );
-        }
-        for (const key of FILE_ONLY_SECRET_KEYS) {
-          expect(text, `${key} must not be inlined in the compose file`).not.toMatch(
-            new RegExp(`^\\s+${key}:`, "m"),
-          );
-        }
-        const yaml = parseYaml(text) as {
+        const yaml = parseYaml(composeText(environment)) as {
           services: Record<
             string,
             { env_file?: string[]; environment?: Record<string, string> }
           >;
         };
-        expect(yaml.services[environment.service].env_file).toEqual([
-          `.env.auth.${environment.env}`,
-        ]);
+        expect(yaml.services[environment.service].env_file).toBeUndefined();
         expect(Object.keys(yaml.services[environment.service].environment ?? {})).toEqual([
           "NODE_ENV",
           "PORT",
           "HOST",
           "DATABASE_URL",
+          "BETTER_AUTH_URL",
+          "BETTER_AUTH_SECRET",
           "GOOGLE_CLIENT_ID",
           "GOOGLE_CLIENT_SECRET",
           "SERVICE_ACCOUNT_ID",
         ]);
-        expect(text.match(new RegExp(`^\\s+- \\.env\\.auth\\.${environment.env}$`, "gm"))).toHaveLength(1);
         // This project has one service and no web app. The web Dokploy
         // application is a separate resource whose only auth value is
-        // AUTH_SERVICE_URL, so neither Google secret can reach it.
+        // AUTH_SERVICE_URL, so no auth secret can reach it.
         // compose-env-contract.test.ts pins that side of the boundary.
         expect(Object.keys(config.services)).toEqual([environment.service]);
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      }
-    });
-
-    it.each(ENVIRONMENTS)("renders when the auth env file is also the project environment for $env", (environment) => {
-      // The issue's manual check passes the auth env file itself as the compose
-      // project environment. A deployment may instead use the Dokploy project
-      // Environment tab; both shapes must resolve the same service contract.
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
-      try {
-        fs.copyFileSync(path.join(DEPLOY, environment.file), path.join(tmp, environment.file));
-        const composite = [
-          `AUTH_IMAGE=${AUTH_IMAGE}`,
-          `DATABASE_URL=${DATABASE_URL}`,
-          ...Object.entries(AUTH_FILE_VALUES).map(([key, value]) => `${key}=${value}`),
-          // A manual single-file run must also carry the project-level Google
-          // pair for interpolation; the deployed shape keeps it in the project
-          // environment instead.
-          ...Object.entries(GOOGLE_VALUES).map(([key, value]) => `${key}=${value}`),
-        ];
-        fs.writeFileSync(path.join(tmp, `.env.auth.${environment.env}`), `${composite.join("\n")}\n`);
-        const config = render(tmp, environment, `.env.auth.${environment.env}`);
-
-        expect(Object.keys(config.services)).toEqual([environment.service]);
-        expect(config.services[environment.service].ports).toBeUndefined();
-        expect(config.services[environment.service].labels).toBeUndefined();
-        expect(config.services[environment.service].networks).toEqual({
-          "dokploy-network": { aliases: [environment.service] },
-        });
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
@@ -423,107 +384,32 @@ describe("auth-only Dokploy compose project", () => {
       }
     });
 
-    it.each(ENVIRONMENTS)("fails closed without the Google pair in the $env project env", (environment) => {
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
-      try {
-        writeFixture(tmp, environment, { googleClientId: null, googleClientSecret: null });
-        const result = spawnSync(
-          "docker",
-          [
-            "compose",
-            "-f",
-            path.join(tmp, environment.file),
-            "--env-file",
-            path.join(tmp, ".env"),
-            "config",
-          ],
-          { encoding: "utf8", env: dockerEnv() },
-        );
-        expect(result.status, "a missing Google pair must fail closed").not.toBe(0);
-        // Compose reports whichever `:?` guard it interpolates first, and that
-        // order is not stable across environments (BRAWUKA-1105). Accept
-        // either name; the per-variable tests below pin each guard.
-        expect(`${result.stderr}${result.stdout}`).toMatch(
-          /GOOGLE_CLIENT_(ID|SECRET) must be set in the auth compose project environment/,
-        );
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      }
-    });
-
-    it.each(ENVIRONMENTS)("fails closed without the Google client id in $env", (environment) => {
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
-      try {
-        writeFixture(tmp, environment, { googleClientId: null });
-        const result = spawnSync(
-          "docker",
-          [
-            "compose",
-            "-f",
-            path.join(tmp, environment.file),
-            "--env-file",
-            path.join(tmp, ".env"),
-            "config",
-          ],
-          { encoding: "utf8", env: dockerEnv() },
-        );
-        expect(result.status, "a missing Google client id must fail closed").not.toBe(0);
-        expect(`${result.stderr}${result.stdout}`).toMatch(
-          /GOOGLE_CLIENT_ID must be set in the auth compose project environment/,
-        );
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      }
-    });
-
-    it.each(ENVIRONMENTS)("fails closed without the Google client secret in $env", (environment) => {
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
-      try {
-        writeFixture(tmp, environment, { googleClientSecret: null });
-        const result = spawnSync(
-          "docker",
-          [
-            "compose",
-            "-f",
-            path.join(tmp, environment.file),
-            "--env-file",
-            path.join(tmp, ".env"),
-            "config",
-          ],
-          { encoding: "utf8", env: dockerEnv() },
-        );
-        expect(result.status, "a missing Google client secret must fail closed").not.toBe(0);
-        expect(`${result.stderr}${result.stdout}`).toMatch(
-          /GOOGLE_CLIENT_SECRET must be set in the auth compose project environment/,
-        );
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      }
-    });
-
-    it.each(ENVIRONMENTS)("fails closed when the auth env file is missing in $env", (environment) => {
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
-      try {
-        writeFixture(tmp, environment, { includeAuthEnv: false });
-        const result = spawnSync(
-          "docker",
-          [
-            "compose",
-            "-f",
-            path.join(tmp, environment.file),
-            "--env-file",
-            path.join(tmp, ".env"),
-            "config",
-          ],
-          { encoding: "utf8", env: dockerEnv() },
-        );
-        expect(result.status, "a missing .env.auth file must fail closed").not.toBe(0);
-        expect(`${result.stderr}${result.stdout}`).toMatch(
-          new RegExp(`\\.env\\.auth\\.${environment.env}[^\\n]*not found`),
-        );
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      }
-    });
+    it.each(MISSING_AUTH_CASES)(
+      "fails closed without $key in the $label project env",
+      ({ environment, key }) => {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffeemode-auth-compose-"));
+        try {
+          writeFixture(tmp, environment, { omitAuthKey: key });
+          const result = spawnSync(
+            "docker",
+            [
+              "compose",
+              "-f",
+              path.join(tmp, environment.file),
+              "--env-file",
+              path.join(tmp, ".env"),
+              "config",
+            ],
+            { encoding: "utf8", env: dockerEnv() },
+          );
+          expect(result.status, `a missing ${key} must fail closed`).not.toBe(0);
+          expect(`${result.stderr}${result.stdout}`).toMatch(
+            new RegExp(`${key} must be set in the auth compose project environment`),
+          );
+        } finally {
+          fs.rmSync(tmp, { recursive: true, force: true });
+        }
+      },
+    );
   });
 });

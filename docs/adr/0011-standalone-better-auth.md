@@ -125,12 +125,14 @@ Google sign-in stays the only provider.
   `auth-prod` with no published port, a `/health` check, and the path router.
   Those whole-stack files are manual/local only; the deployed auth-only
   Compose project has no router and no published port (BRAWUKA-1093).
-- Auth secrets split by owner action (BRAWUKA-1102): `BETTER_AUTH_URL` and
-  `BETTER_AUTH_SECRET` live in `.env.auth.staging` / `.env.auth.prod`, mounted
-  only into the auth container. `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are
-  project credentials of the auth-only Compose project
-  (`coffeemode-auth-<env>`), set in its Dokploy Environment tab and
-  interpolated into the service. The web env carries only the internal URL.
+- Auth configuration is project-scoped (BRAWUKA-1102/1108): all four values —
+  `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET` — live in the Dokploy Environment tab of the auth-only
+  Compose project (`coffeemode-auth-<env>`) and are interpolated into the
+  service. The project mounts no secret file, so a clean clone deploy needs no
+  host file. The web env carries only the internal URL. A manual whole-stack
+  run still reads `.env.auth.<env>` from a hand-created file
+  (`deploy/dokploy/README.md`).
 
 ## Rejected options
 
@@ -148,7 +150,7 @@ Google sign-in stays the only provider.
 | Risk | Mitigation | Residual exposure |
 | --- | --- | --- |
 | Auth container down | Web reads still verify sessions from the DB; only new sign-ins fail. Container healthcheck + restart policy. | Sign-in outage until the container recovers |
-| Signing-secret leak | Secret only in the auth container and its env file; never in the web image or client bundle. Rotate with a new secret and force re-login. | A leaked secret plus a stolen token allows cookie forgery; revocation still requires a live row |
+| Signing-secret leak | Secret only in the auth Compose project environment and the auth container; never in the web image or client bundle. Rotate with a new secret and force re-login. | A leaked secret plus a stolen token allows cookie forgery; revocation still requires a live row |
 | OAuth client ownership | Staging and production use separate Google clients and callbacks; the existing `/auth/callback` registration is preserved. | A lost console credential blocks new sign-ins, not existing sessions |
 | UUID backfill conflict | Dry-run planner aborts on duplicate email/subject, id mismatch, or an account bound to another user. | Manual adjudication is required for a real collision |
 | Rollback after new users | Export post-cutover users before reverting; never restore a pre-cutover database over live writes. | Manual export/replay for the users created during the soak |

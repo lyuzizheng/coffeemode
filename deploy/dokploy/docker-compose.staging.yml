@@ -110,9 +110,9 @@ services:
       PORT: 3001
       HOST: 0.0.0.0
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in shell environment, via docker compose --env-file .env.staging, or Dokploy environment}
-      # Must match the web app's SERVICE_ACCOUNT_ID (BRAWUKA-1090): the
-      # identity-backfill guard treats every profile without an auth row as
-      # orphaned except this one. The default reproduces migration 0016.
+      # Leave unset (BRAWUKA-1094): migration 0016 seeds this profile and the
+      # identity-backfill guard exempts only the configured UUID, so a
+      # non-default value makes the seeded row the orphan and blocks sign-in.
       SERVICE_ACCOUNT_ID: ${SERVICE_ACCOUNT_ID:-00000000-0000-4000-a000-000000000001}
     networks:
       - coffeemode-staging-network

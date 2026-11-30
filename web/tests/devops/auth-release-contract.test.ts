@@ -34,6 +34,14 @@ describe("auth cutover runbook contract", () => {
     expect(read(".github/workflows/auth-image.yml")).toContain("manual dispatch");
   });
 
+  it("documents that only the default SERVICE_ACCOUNT_ID is supported", () => {
+    const readme = read("deploy/dokploy/README.md");
+    expect(readme).toContain("only supported value");
+    expect(readme).toContain("0016_seed_service_account.sql");
+    expect(readme).not.toMatch(/must match the web app when overridden/i);
+    expect(readme).not.toMatch(/override must exist in the auth Compose project/i);
+  });
+
   it("does not tell the operator to provision Supabase Auth users", () => {
     const doc = read("docs/agent/pending-user-actions.md");
     const start = doc.indexOf("## 1b.");

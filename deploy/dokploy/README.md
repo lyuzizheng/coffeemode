@@ -69,12 +69,17 @@ service's Environment tab, or a `--env-file` for a manual run):
 | `BETTER_AUTH_SECRET` | yes | 32+ character signing secret; an empty value fails the deploy |
 | `GOOGLE_CLIENT_ID` | yes | Google OAuth client ID for this environment; an empty value fails the deploy |
 | `GOOGLE_CLIENT_SECRET` | yes | its secret; an empty value fails the deploy |
-| `SERVICE_ACCOUNT_ID` | no | default `00000000-0000-4000-a000-000000000001`; must match the web app when overridden |
+| `SERVICE_ACCOUNT_ID` | no | leave unset; the default `00000000-0000-4000-a000-000000000001` is the only supported value (BRAWUKA-1094) |
 
-**A `SERVICE_ACCOUNT_ID` override must exist in the auth Compose project
-environment, not only on the web application** (BRAWUKA-1090 review). The
-identity-backfill guard treats every profile without an `auth_user` row as
-orphaned except this UUID; a mismatch blocks every sign-in.
+**Leave `SERVICE_ACCOUNT_ID` unset** (BRAWUKA-1094). The default UUID is the
+only supported value. `web/db/migrations/0016_seed_service_account.sql` seeds
+that profile in every database, and `identityBackfillPending` in
+`auth-service/src/auth.mjs` exempts exactly one UUID — the configured one. A
+non-default override therefore makes the seeded row the orphan: the guard
+returns `identity_backfill_pending` and blocks every sign-in, even when the auth
+project and the web application carry the same override. An override needs a
+later migration that moves the seeded `profiles` row and re-labels the
+service-maintained cafes; until that ships, do not set the variable anywhere.
 
 The deployed auth-only project mounts **no secret file** (BRAWUKA-1108). All
 four auth values — `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`
@@ -112,25 +117,37 @@ GOOGLE_CLIENT_ID=<google client id> GOOGLE_CLIENT_SECRET=<google client secret> 
   `web/db/migrations/0035_better_auth.sql` via the web entrypoint migration
   step.
 
-### Set `SERVICE_ACCOUNT_ID` in both places (BRAWUKA-1092)
+### `SERVICE_ACCOUNT_ID` stays at the default (BRAWUKA-1092, BRAWUKA-1094)
 
 `auth-staging` / `auth-prod` read `SERVICE_ACCOUNT_ID` from the **compose
 project environment**: the shell or `--env-file` used for `docker compose`
-interpolation, or the Dokploy Compose Environment of the stack. It defaults to
-`00000000-0000-4000-a000-000000000001`. The running web service is a separate
-Dokploy Application, so it reads the same name from **the web application's
-environment**. An override must exist in both, with the same UUID:
+interpolation, or the Dokploy Compose Environment of the stack. The running web
+service is a separate Dokploy Application, so it reads the same name from **the
+web application's environment**. Both resolve to the same fixed UUID when the
+variable is absent:
 
-1. the compose project environment of the stack that runs `auth-<env>`;
-2. the environment of the `coffeemode-web-<env>` application.
+`00000000-0000-4000-a000-000000000001`
 
-A value only on the web application leaves the auth containers on the default.
-The identity-backfill guard then treats the configured service-account profile
-as an orphan and blocks every sign-in with `identity_backfill_pending`. The
-reverse (auth only) makes the web app attribute service-maintained cafes to the
-default UUID. The default is repeated in `auth-service/src/auth.mjs`,
-`web/lib/db/cafes/meta.ts` and both compose files;
-`web/tests/devops/compose-env-contract.test.ts` fails when any copy drifts.
+**Do not override it in either place.** The default is the only supported value
+(BRAWUKA-1094), and holding the same override in both environments is still not
+enough. `web/db/migrations/0016_seed_service_account.sql` seeds the default
+profile in every database, and the identity-backfill guard exempts only the
+configured UUID:
+
+- With a non-default `SERVICE_ACCOUNT_ID`, the seeded row becomes the orphan.
+  The guard returns `identity_backfill_pending` and blocks every sign-in, even
+  when the auth project and the `coffeemode-web-<env>` application carry the
+  same override.
+- With the default everywhere, the seeded row is the exempt one and the guard
+  passes.
+
+A future override needs a migration that moves the seeded `profiles` row to the
+new UUID and re-labels the cafes already handed to the service account
+(`cafes.created_by`), then a dry run that shows the guard clear. Until such a
+migration ships, leave the variable unset in both environments. The default is
+repeated in `auth-service/src/auth.mjs`, `web/lib/db/cafes/meta.ts` and both
+compose files; `web/tests/devops/compose-env-contract.test.ts` fails when any
+copy drifts.
 
 ### Cutover order (mandatory)
 
@@ -199,11 +216,11 @@ Never deploy `latest` or a mutable tag.
   `backups/prod/releases.log` rows are
   `<timestamp>|<web tag>|<auth digest>|<snapshot>`; the older three-field rows
   still resolve as auth-less boundaries.
-- Only the default `SERVICE_ACCOUNT_ID` is supported by pipeline-driven
-  releases until BRAWUKA-1094. A non-default value must be exported into the
-  environment that runs the release (or added to the env file passed to the
-  render); the Dokploy Compose project environment alone is not read by the
-  release script.
+- `SERVICE_ACCOUNT_ID` stays at the default
+  `00000000-0000-4000-a000-000000000001` (BRAWUKA-1094). The release script does
+  not read the Dokploy Compose project environment, so it renders the compose
+  file's default. Do not export an override into the release shell either: the
+  identity-backfill guard then blocks every sign-in (see above).
 - Staging rollback is manual. There is no `rollback-staging.sh`: re-run
   `upgrade-staging.sh` with the previous web tag and `AUTH_IMAGE`, then restore
   the staging snapshot with

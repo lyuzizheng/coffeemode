@@ -82,7 +82,9 @@ web/lib/hours.ts         Open-now evaluation in the cafe's IANA timezone (isOpen
 web/lib/stats/           Recency-weighted `work_stats` aggregation with `incrementalUpdateWorkStats`
                          and `recomputeWorkStats`; concurrent writes serialize via `FOR UPDATE`
 web/shared/              Shared primitives: UUID, auth helpers, places types/constants, image constants/validation
-web/app/auth/            signIn/signOut server actions, SignInButton/SignOutButton client components + OAuth callback route
+web/app/auth/            sign-in route (OAuth start, carries the auth service state cookie),
+                         signOut server action, SignInButton/SignOutButton client components,
+                         OAuth callback route
 web/lib/images/          image-service client + sharp processor + 10 MB upload size propagation,
                          plus `provisionPhotos` photo provisioning with atomic DB writes
 web/app/api/images/      upload route handler with per-user rate limiting

@@ -1,6 +1,8 @@
 > **2026-11-30 — auth notes superseded.** ADR-0011 / BRAWUKA-1082 moved auth
 > to the standalone `auth-service/` container. Supabase references below are
-> historical context, not current architecture.
+> historical context, not current architecture. BRAWUKA-1110 replaced the
+> `signIn` server action with the `POST /auth/sign-in` route; `signIn` entries
+> below describe that earlier action.
 
 # CoffeeMode Web — File Notes
 

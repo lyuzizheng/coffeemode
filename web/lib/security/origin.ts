@@ -132,8 +132,9 @@ export function getProtoHost(requestHeaders: Headers): string | null {
  *
  * `new URL(request.url).origin` is NOT usable: behind the staging proxy the
  * standalone server sees an internal URL (`http://0.0.0.0:3000`), so every
- * redirect built on it lands on a dead address. Resolution order mirrors
- * `getRedirectTo` in `lib/auth/actions.ts`:
+ * redirect built on it lands on a dead address. The sign-in route
+ * (`app/auth/sign-in/route.ts`) resolves the OAuth callback origin through
+ * this function, in this order:
  *
  * 1. `x-forwarded-proto` + `host` when the host is allowlisted — preserves
  *    the host the user actually landed on (e.g. an allowlisted preview).

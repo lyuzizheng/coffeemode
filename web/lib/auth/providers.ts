@@ -3,7 +3,7 @@
  * provider ids exist. Render order is NOT owned here: `auth.providers` in
  * `config/app.yaml` decides which of these appear on the sign-in surfaces
  * and in what order (first = primary). Import-free by construction so both
- * the server action and the client env channel can share it.
+ * the sign-in route and the client env channel can share it.
  */
 
 export const OAUTH_PROVIDERS = ["apple", "google"] as const;

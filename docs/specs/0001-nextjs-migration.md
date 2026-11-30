@@ -374,8 +374,11 @@ Providers: Google OAuth (Apple stays disabled until its provider is configured)
 Service: standalone `auth-service/` container, one per environment
 Storage: public.auth_user / auth_session / auth_account / auth_verification
          in the environment's own Postgres (migration 0035)
-Routing: Traefik Host(<site>) && PathPrefix('/api/auth') -> auth container;
-         browser stays on one origin; OAuth callback stays /auth/callback
+Routing: browser -> same-origin /api/auth/* -> web passthrough route
+         (web/app/api/auth/[...all]/route.ts) -> AUTH_SERVICE_URL
+         (http://auth-<env>:3001); the auth-only project has no Traefik
+         router and no published port (BRAWUKA-1093); OAuth callback stays
+         /auth/callback
 Session cookie: cm_auth.session_token (__Secure- on HTTPS), HttpOnly,
          SameSite=Lax, host-only; 7-day absolute, refreshed once per day
 Verification: web reads the opaque token from the shared auth_session row;

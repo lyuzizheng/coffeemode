@@ -7,17 +7,15 @@ import { describe, expect, it } from "vitest";
 
 /**
  * BRAWUKA-1093: auth deploys as its own single-service Dokploy Compose project
- * per environment. The whole-stack files declare `web-*`, `cloudflared-*` and
- * (prod) `db-*`, so deploying one next to the live stack starts a second web
- * container and a second tunnel connector. They also put auth on a
- * `traefik-net` that does not exist on the host, where Traefik watches only
- * `dokploy-network`. This suite pins the auth-only artifact: one internal
- * service, no ingress, mounted auth secrets, and the DNS alias the web
- * passthrough resolves.
+ * per environment. The whole-stack files also declare web/tunnel (and prod db)
+ * services and put auth on a `traefik-net` the host does not have, so they
+ * cannot start next to the live stack. This suite pins the auth-only artifact:
+ * one internal service, no ingress, mounted secrets, and the `auth-<env>` alias.
  */
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const DEPLOY = path.join(REPO_ROOT, "deploy/dokploy");
-const DEFAULT_SERVICE_ACCOUNT_ID = "00000000-0000-4000-a000-000000000001";
+const AUTH_SERVICE_SOURCE = path.join(REPO_ROOT, "auth-service/src/auth.mjs");
+const WEB_META_SOURCE = path.join(REPO_ROOT, "web/lib/db/cafes/meta.ts");
 const NON_DEFAULT_SERVICE_ACCOUNT_ID = "8b6f0c3d-2a4e-4f5b-9c7d-1e2f3a4b5c6d";
 const AUTH_IMAGE = `ghcr.io/example/coffeemode-auth@sha256:${"a".repeat(64)}`;
 const DATABASE_URL = "postgres://app:stub@db.invalid:5432/coffeemode?sslmode=disable";
@@ -28,6 +26,20 @@ const AUTH_VALUES = {
   GOOGLE_CLIENT_SECRET: "google-client-secret-value",
 } as const;
 const AUTH_SECRET_KEYS = ["BETTER_AUTH_SECRET", "GOOGLE_CLIENT_SECRET"];
+
+/** The single default UUID both services use; never duplicated in this file. */
+function readDefaultServiceAccountId(file: string): string {
+  const source = fs.readFileSync(file, "utf8");
+  const match = source.match(
+    /const DEFAULT_SERVICE_ACCOUNT_ID = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";/i,
+  );
+  if (!match) throw new Error(`cannot read DEFAULT_SERVICE_ACCOUNT_ID from ${file}`);
+  return match[1];
+}
+
+const AUTH_SERVICE_DEFAULT_SERVICE_ACCOUNT_ID =
+  readDefaultServiceAccountId(AUTH_SERVICE_SOURCE);
+const WEB_DEFAULT_SERVICE_ACCOUNT_ID = readDefaultServiceAccountId(WEB_META_SOURCE);
 
 const ENVIRONMENTS = [
   {
@@ -82,9 +94,25 @@ interface RenderedConfig {
   networks?: Record<string, { external?: boolean; name?: string }>;
 }
 
+/**
+ * Compose gives the shell environment precedence over `--env-file`;
+ * `integration-gate` exports `DATABASE_URL`. Keep only what Docker needs so the
+ * fixture stays authoritative.
+ */
+function dockerEnv(): NodeJS.ProcessEnv {
+  // Next's ambient types make NODE_ENV mandatory on ProcessEnv; forward the
+  // test runner's value, which Docker Compose does not interpolate.
+  const scrubbed: NodeJS.ProcessEnv = { NODE_ENV: process.env.NODE_ENV ?? "test" };
+  for (const key of ["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"]) {
+    const value = process.env[key];
+    if (value !== undefined) scrubbed[key] = value;
+  }
+  return scrubbed;
+}
+
 const hasDocker = (() => {
   try {
-    execFileSync("docker", ["compose", "version"], { stdio: "ignore" });
+    execFileSync("docker", ["compose", "version"], { stdio: "ignore", env: dockerEnv() });
     return true;
   } catch {
     return false;
@@ -137,7 +165,7 @@ function render(tmp: string, environment: Environment, projectEnvFile = ".env"):
       "--format",
       "json",
     ],
-    { encoding: "utf8" },
+    { encoding: "utf8", env: dockerEnv() },
   );
   return JSON.parse(rendered) as RenderedConfig;
 }
@@ -155,10 +183,26 @@ describe("auth-only Dokploy compose project", () => {
         new RegExp(`aliases:\\n {10}- ${environment.service}\\n`),
       );
       expect(text).toContain(
-        "SERVICE_ACCOUNT_ID: ${SERVICE_ACCOUNT_ID:-00000000-0000-4000-a000-000000000001}",
+        `SERVICE_ACCOUNT_ID: \${SERVICE_ACCOUNT_ID:-${AUTH_SERVICE_DEFAULT_SERVICE_ACCOUNT_ID}}`,
+      );
+      expect(text, "Dokploy runs docker compose up; Swarm-only update_config is inert").not.toMatch(
+        /^\s+update_config:/m,
       );
       expect(text, "dokploy-network must be the existing external network").toMatch(
         /dokploy-network:\n {4}external: true/,
+      );
+    }
+  });
+
+  it("keeps the SERVICE_ACCOUNT_ID default in sync with both source constants", () => {
+    // BRAWUKA-1092 owns the whole-stack guard; this one covers the auth-only files.
+    expect(
+      WEB_DEFAULT_SERVICE_ACCOUNT_ID,
+      "web/lib/db/cafes/meta.ts and auth-service/src/auth.mjs must agree",
+    ).toBe(AUTH_SERVICE_DEFAULT_SERVICE_ACCOUNT_ID);
+    for (const environment of ENVIRONMENTS) {
+      expect(composeText(environment)).toContain(
+        `SERVICE_ACCOUNT_ID: \${SERVICE_ACCOUNT_ID:-${AUTH_SERVICE_DEFAULT_SERVICE_ACCOUNT_ID}}`,
       );
     }
   });
@@ -183,7 +227,7 @@ describe("auth-only Dokploy compose project", () => {
           PORT: "3001",
           HOST: "0.0.0.0",
           DATABASE_URL,
-          SERVICE_ACCOUNT_ID: DEFAULT_SERVICE_ACCOUNT_ID,
+          SERVICE_ACCOUNT_ID: AUTH_SERVICE_DEFAULT_SERVICE_ACCOUNT_ID,
           ...AUTH_VALUES,
         });
 
@@ -312,7 +356,7 @@ describe("auth-only Dokploy compose project", () => {
             path.join(tmp, ".env"),
             "config",
           ],
-          { encoding: "utf8" },
+          { encoding: "utf8", env: dockerEnv() },
         );
         expect(result.status, "an empty AUTH_IMAGE must fail closed").not.toBe(0);
         expect(`${result.stderr}${result.stdout}`).toMatch(/AUTH_IMAGE must be the reviewed auth-service digest/);
@@ -335,7 +379,7 @@ describe("auth-only Dokploy compose project", () => {
             path.join(tmp, ".env"),
             "config",
           ],
-          { encoding: "utf8" },
+          { encoding: "utf8", env: dockerEnv() },
         );
         expect(result.status, "a missing .env.auth file must fail closed").not.toBe(0);
         expect(`${result.stderr}${result.stdout}`).toMatch(

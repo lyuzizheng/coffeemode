@@ -54,13 +54,6 @@ services:
       retries: 6
       start_period: 10s
     deploy:
-      # Swarm-safe replacement of the current auth service (no container_name).
-      update_config:
-        order: start-first
-        failure_action: rollback
-        delay: 5s
-        monitor: 15s
-        max_failure_ratio: 0
       resources:
         limits:
           cpus: "1.00"

@@ -49,6 +49,26 @@ Auth is not part of the web image. `auth-staging` / `auth-prod` run one reviewed
   `auth_*` tables are created by `web/db/migrations/0035_better_auth.sql` via
   the web entrypoint migration step.
 
+### Set `SERVICE_ACCOUNT_ID` in both places (BRAWUKA-1092)
+
+`auth-staging` / `auth-prod` read `SERVICE_ACCOUNT_ID` from the **compose
+project environment**: the shell or `--env-file` used for `docker compose`
+interpolation, or the Dokploy Compose Environment of the stack. It defaults to
+`00000000-0000-4000-a000-000000000001`. The running web service is a separate
+Dokploy Application, so it reads the same name from **the web application's
+environment**. An override must exist in both, with the same UUID:
+
+1. the compose project environment of the stack that runs `auth-<env>`;
+2. the environment of the `coffeemode-web-<env>` application.
+
+A value only on the web application leaves the auth containers on the default.
+The identity-backfill guard then treats the configured service-account profile
+as an orphan and blocks every sign-in with `identity_backfill_pending`. The
+reverse (auth only) makes the web app attribute service-maintained cafes to the
+default UUID. The default is repeated in `auth-service/src/auth.mjs`,
+`web/lib/db/cafes/meta.ts` and both compose files;
+`web/tests/devops/compose-env-contract.test.ts` fails when any copy drifts.
+
 ### Cutover order (mandatory)
 
 1. Deploy the web image that contains migration 0035; wait for `web-<env>` to

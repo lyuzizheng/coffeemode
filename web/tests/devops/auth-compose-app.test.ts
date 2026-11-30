@@ -132,6 +132,21 @@ function composeText(environment: Environment): string {
   return fs.readFileSync(path.join(DEPLOY, environment.file), "utf8");
 }
 
+/**
+ * Each Google variable needs its `:?` guard: that is what fails
+ * `docker compose config` when the project environment lacks the credential.
+ * Compose reports whichever guard it interpolates first, so a test that omits
+ * both variables asserts the guards in the source instead of trusting the
+ * message to name a specific one.
+ */
+function expectGoogleGuardsDeclared(text: string): void {
+  for (const key of GOOGLE_KEYS) {
+    expect(text, `${key} must interpolate from the project environment`).toMatch(
+      new RegExp(`^ {6}${key}: \\$\\{${key}:\\?`, "m"),
+    );
+  }
+}
+
 /** Split fixture: project `.env` for interpolation plus the mounted auth env. */
 function writeFixture(
   tmp: string,
@@ -331,11 +346,7 @@ describe("auth-only Dokploy compose project", () => {
           ]),
         );
         const text = composeText(environment);
-        for (const key of GOOGLE_KEYS) {
-          expect(text, `${key} must interpolate from the project environment`).toMatch(
-            new RegExp(`^ {6}${key}: \\$\\{${key}:\\?`, "m"),
-          );
-        }
+        expectGoogleGuardsDeclared(text);
         for (const key of FILE_ONLY_SECRET_KEYS) {
           expect(text, `${key} must not be inlined in the compose file`).not.toMatch(
             new RegExp(`^\\s+${key}:`, "m"),
@@ -440,9 +451,15 @@ describe("auth-only Dokploy compose project", () => {
           { encoding: "utf8", env: dockerEnv() },
         );
         expect(result.status, "a missing Google pair must fail closed").not.toBe(0);
+        // Compose reports whichever `:?` guard it interpolates first, and the
+        // order is not stable across versions or environments: CI has reported
+        // GOOGLE_CLIENT_SECRET where local runs report GOOGLE_CLIENT_ID. Accept
+        // either name; both guards are asserted below, so removing one still
+        // fails this test.
         expect(`${result.stderr}${result.stdout}`).toMatch(
-          /GOOGLE_CLIENT_ID must be set in the auth compose project environment/,
+          /GOOGLE_CLIENT_(ID|SECRET) must be set in the auth compose project environment/,
         );
+        expectGoogleGuardsDeclared(composeText(environment));
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }

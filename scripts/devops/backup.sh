@@ -304,12 +304,15 @@ if [[ "$BACKUP_TYPE" == "vol" || "$BACKUP_TYPE" == "full" ]]; then
   if [ "$DRY_RUN" = false ]; then
     # Real env files are credential stores, not configuration: `.env.prod.db`
     # holds the Postgres bootstrap password, `.env.prod`/`.env.staging` hold
-    # connection strings. Only the tracked `.example` templates belong in an
-    # archive that is uploaded offsite (BRAWUKA-1015).
+    # connection strings, and `.env.auth.*` hold the signing and Google client
+    # secrets. Only the tracked `.example` templates belong in an archive that
+    # is uploaded offsite (BRAWUKA-1015/1082).
     tar -czf "$VOL_ARCHIVE_FILE" -C "${REPO_ROOT}" \
       --exclude=".env.prod.db" \
       --exclude=".env.prod" \
       --exclude=".env.staging" \
+      --exclude=".env.auth.prod" \
+      --exclude=".env.auth.staging" \
       "deploy/dokploy" \
       "scripts/devops" 2>/dev/null || true
 

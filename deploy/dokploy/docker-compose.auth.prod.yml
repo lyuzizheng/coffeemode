@@ -16,35 +16,46 @@
 # Environment tab, or pass a file with `--env-file` when running manually):
 #   AUTH_IMAGE        reviewed `ghcr.io/...@sha256:<digest>` (required)
 #   DATABASE_URL      same database the web application uses (required)
+#   BETTER_AUTH_URL   public origin this environment serves (required)
+#   BETTER_AUTH_SECRET  signing secret, 32+ random chars (required)
 #   GOOGLE_CLIENT_ID  Google OAuth client ID for this environment (required)
 #   GOOGLE_CLIENT_SECRET  its secret (required)
 #   SERVICE_ACCOUNT_ID  optional; must equal the web app's value when overridden
 #
-# `.env.auth.prod` is the mounted secret file. It holds `BETTER_AUTH_URL` and
-# `BETTER_AUTH_SECRET`. The Google pair is a project credential (BRAWUKA-1102),
-# set in the Environment tab above; the web container never receives it.
+# Every credential above is a project credential (BRAWUKA-1102, BRAWUKA-1107).
+# Dokploy clones the repository into a fresh `code/` directory at each deploy,
+# so a gitignored `.env.auth.prod` inside that checkout cannot hold a durable
+# secret: the first deploy failed with `env file ... not found` while the
+# container only started from a hand-placed file (BRAWUKA-1107). The web
+# container never receives `BETTER_AUTH_SECRET` or the Google pair.
+#
+# `.env.auth.prod.example` stays for a manual whole-stack run of
+# `docker-compose.prod.yml` only; it is not mounted here.
 #
 # Manual render:
 #   AUTH_IMAGE=<digest> DATABASE_URL=<url> \
+#   BETTER_AUTH_URL=<origin> BETTER_AUTH_SECRET=<secret> \
 #   GOOGLE_CLIENT_ID=<id> GOOGLE_CLIENT_SECRET=<secret> \
 #     docker compose -f docker-compose.auth.prod.yml \
-#       --env-file .env.auth.prod config
+#       --env-file .env config
 services:
   auth-prod:
     # Pinned release digest (BRAWUKA-1083 Option A): CI builds this image from
     # auth-service/Dockerfile and both environments deploy the same digest.
     image: ${AUTH_IMAGE:?AUTH_IMAGE must be the reviewed auth-service digest}
     restart: unless-stopped
-    env_file:
-      - .env.auth.prod
     environment:
       NODE_ENV: production
       PORT: 3001
       HOST: 0.0.0.0
+      # Project-level credentials (BRAWUKA-1107): an empty or missing value
+      # fails `docker compose config` before the deploy. Dokploy re-clones the
+      # checkout, so these cannot come from a file inside it.
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?BETTER_AUTH_URL must be set in the auth compose project environment}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set in the auth compose project environment}
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in the auth compose project environment}
       # Project-level credentials (BRAWUKA-1102): an empty or missing value
-      # fails `docker compose config` before the deploy. The mounted env file
-      # does not carry them.
+      # fails `docker compose config` before the deploy.
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?GOOGLE_CLIENT_ID must be set in the auth compose project environment}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?GOOGLE_CLIENT_SECRET must be set in the auth compose project environment}
       # Must match the web app's SERVICE_ACCOUNT_ID (BRAWUKA-1090): the

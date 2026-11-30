@@ -125,12 +125,13 @@ Google sign-in stays the only provider.
   `auth-prod` with no published port, a `/health` check, and the path router.
   Those whole-stack files are manual/local only; the deployed auth-only
   Compose project has no router and no published port (BRAWUKA-1093).
-- Auth secrets split by owner action (BRAWUKA-1102): `BETTER_AUTH_URL` and
-  `BETTER_AUTH_SECRET` live in `.env.auth.staging` / `.env.auth.prod`, mounted
-  only into the auth container. `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are
-  project credentials of the auth-only Compose project
-  (`coffeemode-auth-<env>`), set in its Dokploy Environment tab and
-  interpolated into the service. The web env carries only the internal URL.
+- Auth secrets are project credentials of the auth-only Compose project
+  (`coffeemode-auth-<env>`), set in its Dokploy Environment tab and interpolated
+  into the service (BRAWUKA-1102, BRAWUKA-1107): `BETTER_AUTH_URL`,
+  `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. A file in
+  the deploy checkout cannot hold them: Dokploy re-clones the repository before
+  every deploy, so a gitignored `.env.auth.<env>` there fails the deploy with
+  `env file ... not found`. The web env carries only the internal URL.
 
 ## Rejected options
 

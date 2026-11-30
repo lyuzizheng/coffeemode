@@ -14,6 +14,7 @@ import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getCurrentUser } from "@/lib/auth/get-user";
+import { signOut } from "@/lib/auth/actions";
 import { refreshSessionAndVerify } from "@/lib/auth/proxy-session";
 import { closePool, getPoolConfig } from "@/lib/db/postgres";
 import {
@@ -170,5 +171,33 @@ describeBoundary("integration — Better Auth session contract (BRAWUKA-1082)", 
         where a.provider_id = 'google' and a.account_id = 'google-sub-session'`,
     );
     expect(rows[0]?.id).toBe(USER_ID);
+  });
+
+  it("sign-out clears the cookie and revokes the row when the auth service is down", async () => {
+    // BRAWUKA-1110: sign-out shares the auth-service `Set-Cookie` copy path,
+    // so it must not depend on that copy landing. With the service
+    // unreachable, the fallback deletes the session row and the browser
+    // cookies — the next request is anonymous either way.
+    const token = randomUUID();
+    await seedAuthSession(dbClient, { userId: USER_ID, token });
+    requestState.cookie = `cm_auth.session_token=${token}`;
+    cookieJar.set("cm_auth.session_token", token);
+    cookieJar.set("cm_viewer", USER_ID);
+
+    const previousServiceUrl = process.env.AUTH_SERVICE_URL;
+    process.env.AUTH_SERVICE_URL = "http://127.0.0.1:1";
+    try {
+      expect(await signOut(undefined, new FormData())).toEqual({ success: true });
+    } finally {
+      if (previousServiceUrl === undefined) delete process.env.AUTH_SERVICE_URL;
+      else process.env.AUTH_SERVICE_URL = previousServiceUrl;
+    }
+
+    const { rows } = await dbClient.query("select 1 from auth_session where token = $1", [token]);
+    expect(rows).toHaveLength(0);
+    expect(cookieJar.has("cm_auth.session_token")).toBe(false);
+    expect(cookieJar.has("__Secure-cm_auth.session_token")).toBe(false);
+    expect(cookieJar.has("cm_viewer")).toBe(false);
+    expect(await getCurrentUser()).toBeNull();
   });
 });

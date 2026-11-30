@@ -48,6 +48,12 @@ Google sign-in stays the only provider.
 - The web container does not receive `BETTER_AUTH_SECRET` or the Google client
   secret. It reaches the auth service only as `AUTH_SERVICE_URL` on the
   internal network, and only to start or end a sign-in.
+- A sign-in starts with a native `POST /auth/sign-in` form on the web origin
+  (`web/app/auth/sign-in/route.ts`). The route forwards to the auth service and
+  copies its `Set-Cookie` headers onto its 303 to Google, so the browser stores
+  the OAuth state cookie on a real navigation response. Re-creating that cookie
+  through a server action's `cookies().set()` did not deliver it; the callback
+  then failed with `state_security_mismatch` (BRAWUKA-1110).
 - The web app verifies a session by reading the shared `auth_session` row with
   its existing `pg` pool. A read path does not depend on the auth service
   being up; an interactive sign-in does.

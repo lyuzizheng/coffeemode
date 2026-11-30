@@ -16,6 +16,16 @@ export function authServiceUrl(): string | null {
   return resolveAuthServiceUrl() ?? null;
 }
 
+/** Client hints worth carrying on the internal hop (rate limit + session audit). */
+export function clientHintHeaders(requestHeaders: Headers): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const ip = requestHeaders.get("cf-connecting-ip");
+  const userAgent = requestHeaders.get("user-agent");
+  if (ip) headers["cf-connecting-ip"] = ip;
+  if (userAgent) headers["user-agent"] = userAgent;
+  return headers;
+}
+
 export async function callAuthService(
   path: string,
   init: { method: string; headers?: HeadersInit; body?: string },

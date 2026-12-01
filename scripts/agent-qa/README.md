@@ -153,6 +153,41 @@ host-only on the staging origin at path `/`. Plaintext, an alternate port, an
 unconfigured Access tenant, and a sibling staging host are each refused with
 zero requests and zero cookie writes.
 
+### Cookie reads gated by the runtime (BRAWUKA-1121)
+
+ego lite **0.6.4.23** gates `Network.getAllCookies` and `Network.getCookies`
+behind `allow-ego-node-cdp-cookie-reads` (`kAllowEgoNodeCdpCookieReads`), off by
+default: "Allow cookie reads over the Node CDP bridge … refused by default. For
+unattended test harnesses only." The 2026-12-02 scheduled round therefore
+stopped before its first navigation with
+`env-failure:access-cookie-unverifiable`. No Owner browser change is required:
+`ensureSingleAccessCookie` keeps the one-canonical-cookie guarantee without
+reading the jar.
+
+- **Bounded purge.** `accessCookiePurgeDomains(host)` is the complete set of
+  domains that can reach the staging host under RFC 6265 §5.4: the bare host,
+  the dotted host, and every parent domain that keeps at least two labels
+  (`.cafemood.app`). The parent's host-only form never reaches a subdomain, and
+  a public suffix is refused by the browser. `Network.deleteCookies` with a
+  domain and no `path` removes every path for that domain (verified against
+  Chromium 158 on 2026-12-02), so no path-scoped duplicate can survive.
+- **Stamped once.** The fresh value is set host-only at path `/` exactly as
+  before; no `domain` field.
+- **Proven by navigation.** The bootstrap navigates to
+  `AGENT_QA_VERIFY_PATH` (`/api/health`) and accepts only a document that stays
+  on that origin and path with content type `application/json`. An Access
+  login redirect (same-host `/cdn-cgi/access/login/...` or the team domain), an
+  HTML challenge, or any other destination stops the round with
+  `env-failure:access-cookie-shadowed`; the reported URL drops its query
+  string. `/api/health` is public at the app layer but still gated by Access at
+  the edge, and it is cheap and stateless.
+
+The result carries `verification: "cookie-jar" | "navigation"` so the round log
+shows which path ran. With the gate enabled — or on a runtime that still allows
+reads — the reviewed jar check runs unchanged, and `verification` is
+`"cookie-jar"`. The fallback performs one Document navigation, so the Page is no
+longer blank when `ensureSingleAccessCookie` returns.
+
 ## Manifest fetch redirects under Access: expected only on a verified 302 (BRAWUKA-1044)
 
 The harness cannot authenticate the manifest fetch: `Manifest` is one of the

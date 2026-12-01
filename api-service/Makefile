@@ -86,7 +86,7 @@ ci-test: test-cover ## Run test suite with race detector
 ci: ci-quality ci-test ## Run full CI sequence locally
 
 itest: ## Run integration tests (requires running Postgres)
-	go test -tags integration -count=1 ./... -v
+	go test -tags integration -count=1 -v ./tests/integration/...
 
 docker-build: ## Build Docker image
 	DOCKER_BUILDKIT=$(DOCKER_BUILDKIT) docker build -f $(DOCKERFILE) -t $(APP_NAME):$(IMAGE_TAG) .

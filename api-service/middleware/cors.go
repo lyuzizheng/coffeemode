@@ -58,7 +58,7 @@ func allowedOrigins(environment string, custom []string) []string {
 		return custom
 	}
 	switch environment {
-	case "local", "development":
+	case "local", "development", "testing":
 		return nil
 	case "prod", "production":
 		return []string{

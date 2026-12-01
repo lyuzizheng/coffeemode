@@ -23,10 +23,11 @@ func Init(cfg *config.Config) {
 	poiservice.Init(cfg.POIServiceURL, cfg.POIServiceToken)
 	imageservice.Init(cfg.ImageServiceURL, cfg.ImageServiceToken)
 	turnstile.Init(turnstile.Config{
-		SecretKey:    cfg.TurnstileSecretKey,
-		IsProduction: cfg.IsProduction(),
-		SiteURL:      cfg.SiteURL,
-		AllowedHosts: cfg.AllowedHosts,
+		SecretKey:     cfg.TurnstileSecretKey,
+		IsProduction:  cfg.IsProduction(),
+		SiteURL:       cfg.SiteURL,
+		AllowedHosts:  cfg.AllowedHosts,
+		SiteverifyURL: cfg.TurnstileSiteverifyURL,
 	})
 
 	mapkitOrigin := strings.TrimSpace(cfg.AppleMapKitOrigin)

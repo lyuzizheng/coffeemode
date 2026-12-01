@@ -81,6 +81,20 @@ const nextConfig: NextConfig = {
   // the canonical cafe URL in proxy.ts (config redirects can't strip the
   // forwarded query string, so the redirect lives where the URL is built).
 
+  async rewrites() {
+    const apiServiceUrl = process.env.API_SERVICE_URL?.trim().replace(/\/+$/, "");
+    if (!apiServiceUrl) return [];
+    // Proxy product /api/* to the Go api-service; keep /api/auth/* on auth-service (#834).
+    return {
+      beforeFiles: [
+        {
+          source: "/api/:path((?!auth(?:/|$)).*)",
+          destination: `${apiServiceUrl}/api/:path`,
+        },
+      ],
+    };
+  },
+
   async headers() {
     return [
       {

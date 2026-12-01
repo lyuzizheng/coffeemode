@@ -54,7 +54,8 @@ type Config struct {
 	ImageServiceToken string `mapstructure:"image_service_token"`
 
 	// Cloudflare Turnstile
-	TurnstileSecretKey string `mapstructure:"turnstile_secret_key"`
+	TurnstileSecretKey     string `mapstructure:"turnstile_secret_key"`
+	TurnstileSiteverifyURL string `mapstructure:"turnstile_siteverify_url"`
 
 	// Apple MapKit JS
 	AppleMapKitTeamID     string `mapstructure:"apple_mapkit_team_id"`
@@ -195,34 +196,35 @@ func LoadConfig() {
 
 func loadRawConfig(v *viper.Viper) *Config {
 	return &Config{
-		Environment:           firstNonEmpty(v.GetString("APP_ENV"), v.GetString("ENVIRONMENT")),
-		AppVersion:            v.GetString("APP_VERSION"),
-		ServerPort:            firstNonEmpty(v.GetString("SERVER_PORT"), v.GetString("PORT")),
-		SiteURL:               firstNonEmpty(v.GetString("SITE_URL"), v.GetString("NEXT_PUBLIC_SITE_URL")),
-		DatabaseURL:           firstNonEmpty(v.GetString("DATABASE_URL"), v.GetString("POSTGRES_CONNECTION_STRING")),
-		MigrationsDatabaseURL: v.GetString("MIGRATOR_DATABASE_URL"),
-		RunMigrationsOnBoot:   v.GetBool("RUN_MIGRATIONS_ON_BOOT"),
-		AuthServiceURL:        v.GetString("AUTH_SERVICE_URL"),
-		AuthInternalToken:     v.GetString("AUTH_INTERNAL_TOKEN"),
-		POIServiceURL:         v.GetString("POI_SERVICE_URL"),
-		POIServiceToken:       v.GetString("POI_SERVICE_TOKEN"),
-		ImageServiceURL:       v.GetString("IMAGE_SERVICE_URL"),
-		ImageServiceToken:     v.GetString("IMAGE_SERVICE_TOKEN"),
-		TurnstileSecretKey:    v.GetString("TURNSTILE_SECRET_KEY"),
-		AppleMapKitTeamID:     v.GetString("APPLE_MAPKIT_TEAM_ID"),
-		AppleMapKitKeyID:      v.GetString("APPLE_MAPKIT_KEY_ID"),
-		AppleMapKitPrivateKey: v.GetString("APPLE_MAPKIT_PRIVATE_KEY"),
-		AppleMapKitOrigin:     v.GetString("APPLE_MAPKIT_ORIGIN"),
-		CacheEnabled:          v.GetBool("CACHE_ENABLED"),
-		CacheBackend:          v.GetString("CACHE_BACKEND"),
-		CacheDefaultTTL:       v.GetInt("CACHE_DEFAULT_TTL_SECONDS"),
-		AppConfigPath:         v.GetString("APP_CONFIG_PATH"),
-		RateLimitsConfigPath:  v.GetString("RATE_LIMITS_CONFIG_PATH"),
-		AccessLogSkipPaths:    splitCSV(v.GetString("ACCESS_LOG_SKIP_PATHS")),
-		CORSAllowedOrigins:    splitCSV(v.GetString("CORS_ALLOWED_ORIGINS")),
-		AllowedHosts:          splitCSV(firstNonEmpty(v.GetString("ALLOWED_HOSTS"), v.GetString("NEXT_PUBLIC_ALLOWED_HOSTS"))),
-		BetaMode:              v.GetString("BETA_MODE"),
-		ServiceAccountID:      v.GetString("SERVICE_ACCOUNT_ID"),
+		Environment:            firstNonEmpty(v.GetString("APP_ENV"), v.GetString("ENVIRONMENT")),
+		AppVersion:             v.GetString("APP_VERSION"),
+		ServerPort:             firstNonEmpty(v.GetString("SERVER_PORT"), v.GetString("PORT")),
+		SiteURL:                firstNonEmpty(v.GetString("SITE_URL"), v.GetString("NEXT_PUBLIC_SITE_URL")),
+		DatabaseURL:            firstNonEmpty(v.GetString("DATABASE_URL"), v.GetString("POSTGRES_CONNECTION_STRING")),
+		MigrationsDatabaseURL:  v.GetString("MIGRATOR_DATABASE_URL"),
+		RunMigrationsOnBoot:    v.GetBool("RUN_MIGRATIONS_ON_BOOT"),
+		AuthServiceURL:         v.GetString("AUTH_SERVICE_URL"),
+		AuthInternalToken:      v.GetString("AUTH_INTERNAL_TOKEN"),
+		POIServiceURL:          v.GetString("POI_SERVICE_URL"),
+		POIServiceToken:        v.GetString("POI_SERVICE_TOKEN"),
+		ImageServiceURL:        v.GetString("IMAGE_SERVICE_URL"),
+		ImageServiceToken:      v.GetString("IMAGE_SERVICE_TOKEN"),
+		TurnstileSecretKey:     v.GetString("TURNSTILE_SECRET_KEY"),
+		TurnstileSiteverifyURL: v.GetString("TURNSTILE_SITEVERIFY_URL"),
+		AppleMapKitTeamID:      v.GetString("APPLE_MAPKIT_TEAM_ID"),
+		AppleMapKitKeyID:       v.GetString("APPLE_MAPKIT_KEY_ID"),
+		AppleMapKitPrivateKey:  v.GetString("APPLE_MAPKIT_PRIVATE_KEY"),
+		AppleMapKitOrigin:      v.GetString("APPLE_MAPKIT_ORIGIN"),
+		CacheEnabled:           v.GetBool("CACHE_ENABLED"),
+		CacheBackend:           v.GetString("CACHE_BACKEND"),
+		CacheDefaultTTL:        v.GetInt("CACHE_DEFAULT_TTL_SECONDS"),
+		AppConfigPath:          v.GetString("APP_CONFIG_PATH"),
+		RateLimitsConfigPath:   v.GetString("RATE_LIMITS_CONFIG_PATH"),
+		AccessLogSkipPaths:     splitCSV(v.GetString("ACCESS_LOG_SKIP_PATHS")),
+		CORSAllowedOrigins:     splitCSV(v.GetString("CORS_ALLOWED_ORIGINS")),
+		AllowedHosts:           splitCSV(firstNonEmpty(v.GetString("ALLOWED_HOSTS"), v.GetString("NEXT_PUBLIC_ALLOWED_HOSTS"))),
+		BetaMode:               v.GetString("BETA_MODE"),
+		ServiceAccountID:       v.GetString("SERVICE_ACCOUNT_ID"),
 	}
 }
 
@@ -245,6 +247,7 @@ func applyConfigDefaults(v *viper.Viper, c *Config) {
 	c.ImageServiceURL = firstNonEmpty(c.ImageServiceURL, v.GetString("image_service_url"))
 	c.ImageServiceToken = firstNonEmpty(c.ImageServiceToken, v.GetString("image_service_token"))
 	c.TurnstileSecretKey = firstNonEmpty(c.TurnstileSecretKey, v.GetString("turnstile_secret_key"))
+	c.TurnstileSiteverifyURL = firstNonEmpty(c.TurnstileSiteverifyURL, v.GetString("turnstile_siteverify_url"))
 	c.AppleMapKitTeamID = firstNonEmpty(c.AppleMapKitTeamID, v.GetString("apple_mapkit_team_id"))
 	c.AppleMapKitKeyID = firstNonEmpty(c.AppleMapKitKeyID, v.GetString("apple_mapkit_key_id"))
 	c.AppleMapKitPrivateKey = firstNonEmpty(c.AppleMapKitPrivateKey, v.GetString("apple_mapkit_private_key"))

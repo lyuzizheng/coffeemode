@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 )
@@ -79,4 +80,15 @@ func IsValidMapsURL(raw string) bool {
 		return false
 	}
 	return IsMapsHost(host)
+}
+
+// HasControlChars reports whether s contains any Unicode C0/C1 control character
+// (\p{Cc}: U+0000-U+001F, U+007F-U+009F), matching web/lib/validation/common.ts.
+func HasControlChars(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Cc, r) {
+			return true
+		}
+	}
+	return false
 }

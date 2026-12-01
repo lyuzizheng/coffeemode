@@ -28,6 +28,6 @@ WHERE id = $1;
 SELECT EXISTS (
     SELECT 1
     FROM beta_allowlist
-    WHERE lower(email) = lower($1)
+    WHERE email = lower($1)
       AND revoked_at IS NULL
 ) AS allowed;

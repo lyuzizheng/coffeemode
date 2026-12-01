@@ -71,3 +71,13 @@ func TestIsValidMapsURL(t *testing.T) {
 		})
 	}
 }
+
+func TestHasControlChars(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, validation.HasControlChars("kopi ☕️ cafe"))
+	assert.False(t, validation.HasControlChars("café 東京"))
+	assert.True(t, validation.HasControlChars("kopi\x00shop"))
+	assert.True(t, validation.HasControlChars("kopi\nshop"))
+	assert.True(t, validation.HasControlChars("kopi\x7fshop"))
+}

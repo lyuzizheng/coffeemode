@@ -11,13 +11,18 @@ import (
 )
 
 type Querier interface {
+	CheckUploadIntents(ctx context.Context, arg CheckUploadIntentsParams) ([]pgtype.UUID, error)
+	ConsumeUploadIntents(ctx context.Context, arg ConsumeUploadIntentsParams) ([]pgtype.UUID, error)
 	DeleteSessionByID(ctx context.Context, id pgtype.UUID) error
 	DeleteSessionByToken(ctx context.Context, token string) error
 	FindSessionByToken(ctx context.Context, token string) (FindSessionByTokenRow, error)
 	IsBetaEmailAllowed(ctx context.Context, lower string) (bool, error)
 	ListActiveRuntimeConfig(ctx context.Context, keys []string) ([]RuntimeConfig, error)
 	Ping(ctx context.Context) (int32, error)
+	RecordUploadIntent(ctx context.Context, arg RecordUploadIntentParams) error
 	RefreshSessionExpiry(ctx context.Context, arg RefreshSessionExpiryParams) (int64, error)
+	SelectLivePhotoReferences(ctx context.Context, dollar_1 []string) ([]string, error)
+	SelectPhotoReferences(ctx context.Context, dollar_1 []string) ([]string, error)
 }
 
 var _ Querier = (*Queries)(nil)

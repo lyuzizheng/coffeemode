@@ -19,6 +19,13 @@ poi_service_token: ""
 image_service_url: "http://localhost:8788"
 image_service_token: ""
 
+turnstile_secret_key: ""
+
+apple_mapkit_team_id: ""
+apple_mapkit_key_id: ""
+apple_mapkit_private_key: ""
+apple_mapkit_origin: ""
+
 cache_enabled: true
 cache_backend: memory
 cache_default_ttl_seconds: 300

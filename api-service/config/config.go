@@ -53,6 +53,15 @@ type Config struct {
 	ImageServiceURL   string `mapstructure:"image_service_url"`
 	ImageServiceToken string `mapstructure:"image_service_token"`
 
+	// Cloudflare Turnstile
+	TurnstileSecretKey string `mapstructure:"turnstile_secret_key"`
+
+	// Apple MapKit JS
+	AppleMapKitTeamID     string `mapstructure:"apple_mapkit_team_id"`
+	AppleMapKitKeyID      string `mapstructure:"apple_mapkit_key_id"`
+	AppleMapKitPrivateKey string `mapstructure:"apple_mapkit_private_key"`
+	AppleMapKitOrigin     string `mapstructure:"apple_mapkit_origin"`
+
 	// Cache
 	CacheEnabled    bool   `mapstructure:"cache_enabled"`
 	CacheBackend    string `mapstructure:"cache_backend"`
@@ -196,6 +205,11 @@ func loadRawConfig(v *viper.Viper) *Config {
 		POIServiceToken:       v.GetString("POI_SERVICE_TOKEN"),
 		ImageServiceURL:       v.GetString("IMAGE_SERVICE_URL"),
 		ImageServiceToken:     v.GetString("IMAGE_SERVICE_TOKEN"),
+		TurnstileSecretKey:    v.GetString("TURNSTILE_SECRET_KEY"),
+		AppleMapKitTeamID:     v.GetString("APPLE_MAPKIT_TEAM_ID"),
+		AppleMapKitKeyID:      v.GetString("APPLE_MAPKIT_KEY_ID"),
+		AppleMapKitPrivateKey: v.GetString("APPLE_MAPKIT_PRIVATE_KEY"),
+		AppleMapKitOrigin:     v.GetString("APPLE_MAPKIT_ORIGIN"),
 		CacheEnabled:          v.GetBool("CACHE_ENABLED"),
 		CacheBackend:          v.GetString("CACHE_BACKEND"),
 		CacheDefaultTTL:       v.GetInt("CACHE_DEFAULT_TTL_SECONDS"),
@@ -226,6 +240,11 @@ func applyConfigDefaults(v *viper.Viper, c *Config) {
 	c.POIServiceToken = firstNonEmpty(c.POIServiceToken, v.GetString("poi_service_token"))
 	c.ImageServiceURL = firstNonEmpty(c.ImageServiceURL, v.GetString("image_service_url"))
 	c.ImageServiceToken = firstNonEmpty(c.ImageServiceToken, v.GetString("image_service_token"))
+	c.TurnstileSecretKey = firstNonEmpty(c.TurnstileSecretKey, v.GetString("turnstile_secret_key"))
+	c.AppleMapKitTeamID = firstNonEmpty(c.AppleMapKitTeamID, v.GetString("apple_mapkit_team_id"))
+	c.AppleMapKitKeyID = firstNonEmpty(c.AppleMapKitKeyID, v.GetString("apple_mapkit_key_id"))
+	c.AppleMapKitPrivateKey = firstNonEmpty(c.AppleMapKitPrivateKey, v.GetString("apple_mapkit_private_key"))
+	c.AppleMapKitOrigin = firstNonEmpty(c.AppleMapKitOrigin, v.GetString("apple_mapkit_origin"))
 	c.AppConfigPath = firstNonEmpty(c.AppConfigPath, v.GetString("app_config_path"))
 	c.RateLimitsConfigPath = firstNonEmpty(c.RateLimitsConfigPath, v.GetString("rate_limits_config_path"))
 

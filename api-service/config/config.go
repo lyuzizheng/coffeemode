@@ -18,6 +18,8 @@ var (
 	ErrMissingRequiredConfig = errors.New("missing required config")
 	// ErrInvalidEnvironment indicates an unsupported ENVIRONMENT value.
 	ErrInvalidEnvironment = errors.New("invalid environment")
+	// ErrInvalidBetaMode indicates an unsupported BETA_MODE value.
+	ErrInvalidBetaMode = errors.New("invalid BETA_MODE")
 )
 
 const (
@@ -65,6 +67,12 @@ type Config struct {
 
 	// CORS allowed origins override (CSV env CORS_ALLOWED_ORIGINS)
 	CORSAllowedOrigins []string `mapstructure:"cors_allowed_origins"`
+
+	// AllowedHosts for CSRF same-origin validation (CSV env ALLOWED_HOSTS or NEXT_PUBLIC_ALLOWED_HOSTS)
+	AllowedHosts []string `mapstructure:"allowed_hosts"`
+
+	// BetaMode overrides app.yaml beta.enabled when non-empty (env BETA_MODE: 1/on/true/yes or 0/off/false/no)
+	BetaMode string `mapstructure:"beta_mode"`
 }
 
 // AppConfig is the global runtime infrastructure configuration.
@@ -99,7 +107,6 @@ func (c *Config) Validate() error {
 
 	switch c.Environment {
 	case "local", "development", "testing", "staging", "prod", "production":
-		return nil
 	default:
 		return fmt.Errorf(
 			"%w: %q (must be one of: local, development, testing, staging, prod, production)",
@@ -107,6 +114,50 @@ func (c *Config) Validate() error {
 			c.Environment,
 		)
 	}
+
+	if _, _, err := ParseBetaMode(c.BetaMode); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ParseBetaMode parses an optional BETA_MODE override string.
+// Returns (false, false, nil) when raw is empty; returns ErrInvalidBetaMode for unrecognized values.
+func ParseBetaMode(raw string) (enabled bool, isSet bool, err error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return false, false, nil
+	}
+	switch trimmed {
+	case "1", "on", "true", "yes":
+		return true, true, nil
+	case "0", "off", "false", "no":
+		return false, true, nil
+	default:
+		return false, false, fmt.Errorf("%w: got %q", ErrInvalidBetaMode, raw)
+	}
+}
+
+// IsBetaEnabled reports whether closed-beta admission is active, combining the
+// BETA_MODE deployment override with ProductConfig.Beta.Enabled.
+// Fails closed (returns true) if BETA_MODE holds an invalid value.
+func IsBetaEnabled() bool {
+	productEnabled := true
+	if ProductConfig != nil {
+		productEnabled = ProductConfig.Beta.Enabled
+	}
+	betaMode := ""
+	if AppConfig != nil {
+		betaMode = AppConfig.BetaMode
+	}
+	enabled, isSet, err := ParseBetaMode(betaMode)
+	if err != nil {
+		return true
+	}
+	if isSet {
+		return enabled
+	}
+	return productEnabled
 }
 
 // IsProduction reports whether the deployment environment is production.
@@ -152,6 +203,8 @@ func loadRawConfig(v *viper.Viper) *Config {
 		RateLimitsConfigPath:  v.GetString("RATE_LIMITS_CONFIG_PATH"),
 		AccessLogSkipPaths:    splitCSV(v.GetString("ACCESS_LOG_SKIP_PATHS")),
 		CORSAllowedOrigins:    splitCSV(v.GetString("CORS_ALLOWED_ORIGINS")),
+		AllowedHosts:          splitCSV(firstNonEmpty(v.GetString("ALLOWED_HOSTS"), v.GetString("NEXT_PUBLIC_ALLOWED_HOSTS"))),
+		BetaMode:              v.GetString("BETA_MODE"),
 	}
 }
 

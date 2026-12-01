@@ -3,9 +3,11 @@ package service
 
 import (
 	"coffeemode-api/config"
+	dalauth "coffeemode-api/dal/auth"
 	"coffeemode-api/dal/model"
 	"coffeemode-api/dal/postgres"
 	dalsystem "coffeemode-api/dal/system"
+	serviceauth "coffeemode-api/service/auth"
 	servicesystem "coffeemode-api/service/system"
 )
 
@@ -16,4 +18,7 @@ func Init() {
 
 	systemRepo := dalsystem.NewRepository(queries)
 	servicesystem.Init(systemRepo, config.AppConfig.AppVersion, config.AppConfig.Environment)
+
+	authRepo := dalauth.NewRepository(queries)
+	serviceauth.Init(authRepo)
 }

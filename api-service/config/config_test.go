@@ -92,3 +92,40 @@ func TestLoadProductConfigsDefaultsFallback(t *testing.T) {
 	rlCfg := config.DefaultRateLimitsConfig()
 	assert.Len(t, rlCfg["search"], 3)
 }
+
+func TestParseBetaMode(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		raw     string
+		wantVal bool
+		wantSet bool
+		wantErr error
+	}{
+		{raw: "", wantVal: false, wantSet: false},
+		{raw: "  ", wantVal: false, wantSet: false},
+		{raw: "1", wantVal: true, wantSet: true},
+		{raw: "true", wantVal: true, wantSet: true},
+		{raw: "ON", wantVal: true, wantSet: true},
+		{raw: "yes", wantVal: true, wantSet: true},
+		{raw: "0", wantVal: false, wantSet: true},
+		{raw: "false", wantVal: false, wantSet: true},
+		{raw: "off", wantVal: false, wantSet: true},
+		{raw: "NO", wantVal: false, wantSet: true},
+		{raw: "maybe", wantErr: config.ErrInvalidBetaMode},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Parallel()
+			gotVal, gotSet, err := config.ParseBetaMode(tc.raw)
+			if tc.wantErr != nil {
+				assert.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantSet, gotSet)
+			assert.Equal(t, tc.wantVal, gotVal)
+		})
+	}
+}

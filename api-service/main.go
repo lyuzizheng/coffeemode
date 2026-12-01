@@ -13,6 +13,7 @@ import (
 	"coffeemode-api/config"
 	"coffeemode-api/dal"
 	"coffeemode-api/dal/postgres"
+	"coffeemode-api/integration"
 	"coffeemode-api/middleware"
 	"coffeemode-api/service"
 )
@@ -51,7 +52,8 @@ func main() {
 		DefaultTTL: time.Duration(config.AppConfig.CacheDefaultTTL) * time.Second,
 	})
 
-	// 6. Initialize domain services
+	// 6. Initialize outbound integration clients & domain services
+	integration.Init(config.AppConfig)
 	service.Init()
 
 	// 7. Create Hertz server with global middleware chain

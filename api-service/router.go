@@ -7,6 +7,7 @@ import (
 
 	handlercore "coffeemode-api/handler"
 	handlersystem "coffeemode-api/handler/system"
+	"coffeemode-api/middleware"
 )
 
 func registerRoutes(r *server.Hertz) {
@@ -14,8 +15,24 @@ func registerRoutes(r *server.Hertz) {
 	r.GET("/metrics", adaptor.HertzHandler(promhttp.Handler()))
 
 	api := r.Group("/api")
-	api.GET("/health", handlercore.WrapCustomHandler(handlersystem.Health))
-	api.HEAD("/health", handlersystem.HealthHead)
-	api.GET("/heartbeat", handlercore.WrapCustomHandler(handlersystem.Heartbeat))
-	api.GET("/config", handlercore.WrapCustomHandler(handlersystem.Config))
+	api.GET(
+		"/health",
+		middleware.RateLimitMiddleware("health", middleware.WithBypassUnknownClients()),
+		handlercore.WrapCustomHandler(handlersystem.Health),
+	)
+	api.HEAD(
+		"/health",
+		middleware.RateLimitMiddleware("health", middleware.WithBypassUnknownClients()),
+		handlersystem.HealthHead,
+	)
+	api.GET(
+		"/heartbeat",
+		middleware.RateLimitMiddleware("heartbeat", middleware.WithIPOnly()),
+		handlercore.WrapCustomHandler(handlersystem.Heartbeat),
+	)
+	api.GET(
+		"/config",
+		middleware.RateLimitMiddleware("runtime-config", middleware.WithIPOnly()),
+		handlercore.WrapCustomHandler(handlersystem.Config),
+	)
 }

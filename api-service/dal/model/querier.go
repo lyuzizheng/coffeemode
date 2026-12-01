@@ -6,11 +6,18 @@ package model
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Querier interface {
+	DeleteSessionByID(ctx context.Context, id pgtype.UUID) error
+	DeleteSessionByToken(ctx context.Context, token string) error
+	FindSessionByToken(ctx context.Context, token string) (FindSessionByTokenRow, error)
+	IsBetaEmailAllowed(ctx context.Context, lower string) (bool, error)
 	ListActiveRuntimeConfig(ctx context.Context, keys []string) ([]RuntimeConfig, error)
 	Ping(ctx context.Context) (int32, error)
+	RefreshSessionExpiry(ctx context.Context, arg RefreshSessionExpiryParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)

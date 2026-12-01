@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
+	"sync/atomic"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/mattn/go-colorable"
@@ -18,7 +20,10 @@ import (
 
 const defaultServiceName = "coffeemode-api"
 
-var currentLogger *HertzZapLogger
+var (
+	currentLogger atomic.Pointer[HertzZapLogger]
+	initMu        sync.Mutex
+)
 
 // Option customizes logger construction.
 type Option func(*loggerOptions)
@@ -151,7 +156,7 @@ func NewLogger(isDebug bool, opts ...Option) *HertzZapLogger {
 		encodeConfig: encCfg,
 		isDebug:      isDebug,
 	}
-	currentLogger = hertzLogger
+	currentLogger.Store(hertzLogger)
 	return hertzLogger
 }
 
@@ -245,10 +250,15 @@ func (l *HertzZapLogger) CtxFatalf(ctx context.Context, format string, v ...any)
 }
 
 func active() *HertzZapLogger {
-	if currentLogger == nil {
-		return NewLogger(true)
+	if l := currentLogger.Load(); l != nil {
+		return l
 	}
-	return currentLogger
+	initMu.Lock()
+	defer initMu.Unlock()
+	if l := currentLogger.Load(); l != nil {
+		return l
+	}
+	return NewLogger(true)
 }
 
 // --- Package-level context-aware structured logging functions ---

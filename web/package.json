@@ -35,6 +35,8 @@
     "check:visual": "node scripts/visual-smoke.mjs",
     "test:e2e": "node scripts/e2e-smoke.mjs",
     "test:e2e:beta": "node scripts/beta-gate-e2e.mjs",
+    "test:e2e:auth": "node scripts/auth-oauth-e2e.mjs",
+    "test:e2e:auth:mutations": "node scripts/auth-oauth-mutations.mjs",
     "check:bundle": "node scripts/check-bundle-budget.mjs",
     "analyze": "next experimental-analyze --output",
     "lhci": "node scripts/run-lhci.mjs",

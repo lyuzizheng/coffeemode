@@ -5,17 +5,21 @@ package service
 import (
 	"coffeemode-api/config"
 	dalauth "coffeemode-api/dal/auth"
+	dalcafes "coffeemode-api/dal/cafes"
 	dalimages "coffeemode-api/dal/images"
 	"coffeemode-api/dal/model"
 	"coffeemode-api/dal/postgres"
+	dalstats "coffeemode-api/dal/stats"
 	dalsystem "coffeemode-api/dal/system"
 	"coffeemode-api/integration/imageservice"
 	"coffeemode-api/integration/mapkit"
 	"coffeemode-api/integration/poiservice"
 	"coffeemode-api/integration/turnstile"
 	serviceauth "coffeemode-api/service/auth"
+	servicecafes "coffeemode-api/service/cafes"
 	serviceimages "coffeemode-api/service/images"
 	serviceplaces "coffeemode-api/service/places"
+	servicestats "coffeemode-api/service/stats"
 	servicesystem "coffeemode-api/service/system"
 )
 
@@ -41,5 +45,16 @@ func Init() {
 		imagesRepo,
 		imageservice.GetClient(),
 		serviceimages.NewProcessor(nil, nil),
+	)
+
+	statsRepo := dalstats.NewRepository(pool, queries)
+	servicestats.Init(statsRepo)
+
+	cafesRepo := dalcafes.NewRepository(pool, queries)
+	servicecafes.Init(
+		cafesRepo,
+		servicestats.GetService(),
+		serviceplaces.GetService(),
+		serviceimages.GetService(),
 	)
 }

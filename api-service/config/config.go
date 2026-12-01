@@ -82,6 +82,9 @@ type Config struct {
 
 	// BetaMode overrides app.yaml beta.enabled when non-empty (env BETA_MODE: 1/on/true/yes or 0/off/false/no)
 	BetaMode string `mapstructure:"beta_mode"`
+
+	// ServiceAccountID overrides the default CafeMood service account UUID (env SERVICE_ACCOUNT_ID).
+	ServiceAccountID string `mapstructure:"service_account_id"`
 }
 
 // AppConfig is the global runtime infrastructure configuration.
@@ -219,6 +222,7 @@ func loadRawConfig(v *viper.Viper) *Config {
 		CORSAllowedOrigins:    splitCSV(v.GetString("CORS_ALLOWED_ORIGINS")),
 		AllowedHosts:          splitCSV(firstNonEmpty(v.GetString("ALLOWED_HOSTS"), v.GetString("NEXT_PUBLIC_ALLOWED_HOSTS"))),
 		BetaMode:              v.GetString("BETA_MODE"),
+		ServiceAccountID:      v.GetString("SERVICE_ACCOUNT_ID"),
 	}
 }
 

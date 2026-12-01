@@ -49,6 +49,16 @@ var (
 			Help:      "Current number of HTTP requests being served",
 		},
 	)
+
+	// CafesCreated counts successfully committed cafe creations by source (google | apple | manual).
+	CafesCreated = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: metricsNamespace,
+			Name:      "cafes_created_total",
+			Help:      "Total number of cafes created (successful POST /api/cafes)",
+		},
+		[]string{"source"},
+	)
 )
 
 // Initialize registers all Prometheus collectors. It is idempotent and safe to call repeatedly.
@@ -57,6 +67,7 @@ func Initialize(ctx context.Context) {
 		HTTPRequestDuration,
 		HTTPRequestTotal,
 		HTTPRequestInFlight,
+		CafesCreated,
 	} {
 		if err := prometheus.Register(collector); err != nil {
 			var alreadyRegistered prometheus.AlreadyRegisteredError
@@ -78,4 +89,12 @@ func RecordHTTPRequest(handler, method string, status int, errorCode string, dur
 	}
 	HTTPRequestDuration.With(labels).Observe(float64(durationMs))
 	HTTPRequestTotal.With(labels).Inc()
+}
+
+// RecordCafeCreated increments the cafes_created counter for the given source ("google", "apple", or "manual").
+func RecordCafeCreated(source string) {
+	if source == "" {
+		source = "manual"
+	}
+	CafesCreated.With(prometheus.Labels{"source": source}).Inc()
 }

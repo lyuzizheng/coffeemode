@@ -21,6 +21,7 @@ type GenericCustomHandlerFunc[Req any, Resp any] func(context.Context, *app.Requ
 func wrapHandlerCommon[Req any, Resp any](
 	ctx context.Context,
 	c *app.RequestContext,
+	successStatus int,
 	fn func(context.Context, *app.RequestContext, *Req) (*Resp, error),
 ) {
 	var req Req
@@ -48,21 +49,28 @@ func wrapHandlerCommon[Req any, Resp any](
 		return
 	}
 
-	response.OK(c, resp)
+	response.WriteJSON(c, successStatus, resp)
 }
 
-// WrapHandler wraps a GenericHandlerFunc into a Hertz app.HandlerFunc.
+// WrapHandler wraps a GenericHandlerFunc into a Hertz app.HandlerFunc returning 200 OK.
 func WrapHandler[Req any, Resp any](fn GenericHandlerFunc[Req, Resp]) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		wrapHandlerCommon(ctx, c, func(ctx context.Context, _ *app.RequestContext, req *Req) (*Resp, error) {
+		wrapHandlerCommon(ctx, c, http.StatusOK, func(ctx context.Context, _ *app.RequestContext, req *Req) (*Resp, error) {
 			return fn(ctx, req)
 		})
 	}
 }
 
-// WrapCustomHandler wraps a GenericCustomHandlerFunc into a Hertz app.HandlerFunc.
+// WrapCustomHandler wraps a GenericCustomHandlerFunc into a Hertz app.HandlerFunc returning 200 OK.
 func WrapCustomHandler[Req any, Resp any](fn GenericCustomHandlerFunc[Req, Resp]) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		wrapHandlerCommon(ctx, c, fn)
+		wrapHandlerCommon(ctx, c, http.StatusOK, fn)
+	}
+}
+
+// WrapCreatedHandler wraps a GenericCustomHandlerFunc into a Hertz app.HandlerFunc returning 201 Created.
+func WrapCreatedHandler[Req any, Resp any](fn GenericCustomHandlerFunc[Req, Resp]) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		wrapHandlerCommon(ctx, c, http.StatusCreated, fn)
 	}
 }

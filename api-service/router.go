@@ -7,6 +7,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	handlercore "coffeemode-api/handler"
+	handlercafes "coffeemode-api/handler/cafes"
 	handlerimages "coffeemode-api/handler/images"
 	handlerplaces "coffeemode-api/handler/places"
 	handlersystem "coffeemode-api/handler/system"
@@ -21,6 +22,7 @@ func registerRoutes(r *server.Hertz) {
 	registerSystemRoutes(api)
 	registerPlacesRoutes(api)
 	registerImagesRoutes(api)
+	registerCafesRoutes(api)
 }
 
 func registerSystemRoutes(api *route.RouterGroup) {
@@ -104,5 +106,60 @@ func registerImagesRoutes(api *route.RouterGroup) {
 		middleware.BetaGateMiddleware(),
 		middleware.RateLimitMiddleware("images"),
 		handlercore.WrapCustomHandler(handlerimages.Upload),
+	)
+}
+
+func registerCafesRoutes(api *route.RouterGroup) {
+	cafes := api.Group("/cafes")
+	cafes.GET(
+		"",
+		middleware.OptionalAuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-read"),
+		handlercore.WrapCustomHandler(handlercafes.ListNearby),
+	)
+	cafes.POST(
+		"",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-write"),
+		handlercore.WrapCreatedHandler(handlercafes.Create),
+	)
+	// Static /sitemap must be registered before /:id so Hertz does not match "sitemap" as :id.
+	cafes.GET(
+		"/sitemap",
+		middleware.RateLimitMiddleware("cafes-read", middleware.WithIPOnly()),
+		handlercore.WrapCustomHandler(handlercafes.Sitemap),
+	)
+	cafes.GET(
+		"/:id",
+		middleware.OptionalAuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-read"),
+		handlercore.WrapCustomHandler(handlercafes.GetDetail),
+	)
+	cafes.DELETE(
+		"/:id",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-write"),
+		handlercore.WrapCustomHandler(handlercafes.Delete),
+	)
+	cafes.GET(
+		"/:id/recovery",
+		middleware.OptionalAuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-read"),
+		handlercore.WrapCustomHandler(handlercafes.Recovery),
+	)
+	cafes.PATCH(
+		"/:id/visibility",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-write"),
+		handlercore.WrapCustomHandler(handlercafes.SetVisibility),
 	)
 }

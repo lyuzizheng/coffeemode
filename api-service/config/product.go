@@ -16,6 +16,7 @@ type ProductAppConfig struct {
 	Feed          FeedProductConfig         `yaml:"feed"`
 	Discovery     DiscoveryProductConfig    `yaml:"discovery"`
 	Onboarding    OnboardingProductConfig   `yaml:"onboarding"`
+	SEO           SEOProductConfig          `yaml:"seo"`
 	Checkins      CheckinsProductConfig     `yaml:"checkins"`
 	PromptQueue   PromptQueueProductConfig  `yaml:"promptQueue"`
 	Profile       ProfileProductConfig      `yaml:"profile"`
@@ -93,6 +94,10 @@ type DiscoveryProductConfig struct {
 type OnboardingProductConfig struct {
 	CityCoverageKm       float64 `yaml:"cityCoverageKm"`
 	GeolocationTimeoutMs int     `yaml:"geolocationTimeoutMs"`
+}
+
+type SEOProductConfig struct {
+	RecoveryLimit int `yaml:"recoveryLimit"`
 }
 
 type CheckinsProductConfig struct {
@@ -236,6 +241,8 @@ func DefaultProductAppConfig() *ProductAppConfig {
 
 	cfg.Onboarding.CityCoverageKm = 50
 	cfg.Onboarding.GeolocationTimeoutMs = 10000
+
+	cfg.SEO.RecoveryLimit = 5
 
 	cfg.Checkins.PhotoCap = 6
 	cfg.Checkins.NoteMaxChars = 500

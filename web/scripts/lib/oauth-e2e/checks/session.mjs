@@ -159,6 +159,13 @@ export async function switchCheck({ base, db, browser, slug, identities }) {
     assert(rows.user.id !== firstUserId, "the second sign-in reused the first account");
     await assertViewer(next.context, base, rows.user.id);
 
+    // Stop the app before planting. The signed-in page persists its own cache
+    // on a throttle; a trailing write between the fixture and the reload would
+    // replace the foreign entry with the second account's own, which makes the
+    // guard look idle. `/api/auth/ok` is same-origin, serves no app bundle, and
+    // leaves IndexedDB and sessionStorage available.
+    await next.page.goto(`${base}/api/auth/ok`, { waitUntil: "domcontentloaded" });
+
     // Each browser context has isolated storage, so the previous account's
     // cache must be PLANTED in this context: that is the only way the
     // foreign-owner drop in `lib/query/persister.ts` can be exercised. The

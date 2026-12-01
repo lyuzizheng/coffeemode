@@ -77,6 +77,7 @@ web: npm run typecheck, lint, check:structure, check:duplication, check:file-siz
 web component tests: npm run test:unit (vitest run tests/components --passWithNoTests — scoped so RUN_INTEGRATION-gated suites stay out; an empty family is a legal state, not a failure)
 web real DB: npm run db:migrate, npm run test:integration, npm run test:integration:journey, npm run test:integration:http, npm run test:integration:images, npm run test:integration:all, npm run test:coverage:integration
 web browser smoke: npm run test:e2e (Playwright MVP smoke suite), npm run lhci (Lighthouse CI performance budgets), npm run check:visual (local visual render evidence)
+web browser auth E2E: npm run test:e2e:auth (browser-level OAuth: provider start with the state cookie + CSP form-action + PKCE, synthetic callback, sign-out with the auth service up and down, account switch, allowlist revocation; needs a production build and a Postgres/PostGIS database; AUTH_E2E_ONLY=<check> selects one check), npm run test:e2e:auth:mutations (reintroduces the four regressions the suite exists for and requires each to fail the owning check), npm run test:smoke:auth:staging (the same start checks against a deployed origin, stopping at the provider consent page; needs CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET)
 services: npm run typecheck, lint, check:file-size, check:suppressions
 staging journey: STAGING_DATABASE_URL=<postgres with CREATEDB> scripts/devops/run-staging-journey.sh --suite <journey|http|db|all> (migrations via web/scripts/migrate.mjs, auth_* schema check, cleanup via web/scripts/cleanup-stale-test-dbs.mjs --apply)
 agent harness: .agents/scripts/preflight.sh, .agents/scripts/harness-self-test.sh, .agents/scripts/check-runtime-pins.sh
@@ -107,6 +108,7 @@ DB-backed gate:
 
 - `application-static`: `web/` changes (typecheck, structure guard — file/function budget, duplication budget, layer boundaries, exemption ratchet — route guard (`npm run check:guards`, apiRoute/origin allowlists), generated-artifact freshness (`npm run check:buckets`: re-renders `web/lib/api/rate-limit-buckets.generated.ts` from `web/config/rate-limits.yaml`; `npm run check:cache-rules`: re-renders `deploy/dokploy/cache-rules.json` from `web/config/app.yaml` `seo.shellCache` — both compare in memory and fail on a byte difference without rewriting the file), lint, i18n key parity, component unit tests (`npm run test:unit`, `tests/components/**`), build, bundle budget check, bundle analysis, PWA validation);
 - `application-e2e`: `web/` changes (build, Playwright E2E smoke suite, and Lighthouse CI performance budgets against seeded fixtures) — runs in parallel with `application-static`;
+- `auth-e2e`: `web/` and auth-boundary changes (build, then `npm run test:e2e:auth`): the browser-level OAuth suite — a production build behind a local HTTPS terminator, the real auth service, a real `postgis` database, and a fake Google that replaces only the consent navigation and the server-side token exchange. It covers the provider start (state cookie, CSP `form-action`, PKCE), the synthetic callback, sign-out with the auth service up and down, account switch, and allowlist revocation. The `auth-e2e-mutations` job runs the same suite against four deliberately reintroduced regressions and is `workflow_dispatch`-only because each mutation rebuilds the bundle;
 - `integration-gate`: DB/SQL-capable web boundaries and shared-package changes — runs real Postgres DB tests (`npm run test:integration`), real Postgres user-journey tests (`npm run test:integration:journey`), real Postgres HTTP lifecycle tests (`npm run test:integration:http`), and real MinIO/R2 image round-trip (`npm run test:integration:images`) sequentially on one `postgis` service + `docker compose up minio` (merged for efficiency; was `integration-gate` + `images-integration-gate`), then the real-DB coverage ratchet (`npm run test:coverage:integration`) against the same live stack. Branch protection that still requires the legacy `images-integration-gate` name should migrate to `integration-gate` + `ci-gate` (see migration note below);
 - `image-service-gate`: image-service and shared-package changes (typecheck, structural lint, file budget, exemption ratchet, deploy config guard);
 - `poi-service-gate`: poi-service and shared-package changes (typecheck, structural lint, file budget, exemption ratchet);
@@ -144,6 +146,48 @@ misuse that only exists on a page is caught there rather than in CI
 `design-tokens-contrast` suite was deleted with the mocked layer) — contrast
 is proven only by the `check:visual` painted-byte audit via
 `web/scripts/lib/contrast-audit.mjs`.
+
+### Browser-level auth regression suite
+
+Two auth regressions reached the owner because every probe before them was a
+server-side request: the OAuth state cookie was dropped on the browser-facing
+sign-in hop (BRAWUKA-1110) and CSP `form-action 'self'` blocked the provider
+redirect (BRAWUKA-1116). Neither is visible to `fetch`/`curl`; both need a
+browser that submits the real form and follows the real redirect.
+
+`npm run test:e2e:auth` (`web/scripts/auth-oauth-e2e.mjs`) runs a production
+build behind a local self-signed HTTPS terminator, the real `auth-service`
+process, a real Postgres and a fake Google that replaces exactly two
+boundaries: the browser's navigation to the consent page (Chromium's
+`--host-resolver-rules` maps the host to a loopback stub) and the service's
+server-side token exchange (`google-fetch-shim.mjs`). The HTTPS origin is not
+cosmetic: the `__Secure-` cookie contract only exists there, and a plain-http
+harness would accept a deletion that production rejects.
+
+Checks, each selectable with `AUTH_E2E_ONLY`:
+
+| Check | Proves |
+| --- | --- |
+| `start` | the form reaches `accounts.google.com` with `client_id`, `redirect_uri=<origin>/auth/callback`, `state` and a PKCE S256 challenge, the `__Secure-cm_auth.state` cookie is stored (Path=/, HttpOnly, Secure), and no CSP `form-action` violation fired |
+| `complete` | the callback writes `auth_user`, `auth_account`, `auth_session` and the profile row, stores the session cookie and renders the signed-in surface |
+| `start-http-proto` | the staging origin condition: the POST carries `X-Forwarded-Proto: http` while the visitor is on `https` (ADR-0009), and `redirect_uri` still comes from the validated `Origin` header (the BRAWUKA-1113 class) |
+| `signout` | every `__Secure-` session-cookie deletion written by the sign-out server-action response itself carries `Secure`, the session row is deleted, and the next request is anonymous — with the auth service up and down. The follow-up navigation is not sampled: its proxy deletion would mask a missing attribute on the action |
+| `switch` | a second account gets a new `cm_viewer` cache key, and a valid `PersistedClient` planted in its context under the first account's owner id is deleted by the owner guard (`IDBObjectStore.delete` observed) before it can hydrate |
+| `revoke` | revoking the allowlist row refuses the very next page request and API call (no cached "allowed") |
+| `operator` | `beta-allowlist.mjs remove` deletes the live `auth_session` rows |
+
+`npm run test:e2e:auth:mutations` reintroduces the five defects the suite
+exists for — dropped state cookie, `form-action 'self'`, a sign-out deletion
+without `Secure`, an admission decision that ignores a revoked row, and an
+owner guard that hydrates a foreign account's cache — and fails unless the
+owning check fails. It rebuilds the bundle per mutation, so it runs on
+`workflow_dispatch` (`auth-e2e-mutations`) rather than on every PR.
+
+`npm run test:smoke:auth:staging` runs the `start` checks against a deployed
+origin and stops at the consent page; the local suite owns the callback. Staging
+is behind Cloudflare Access, so it needs a service token
+(`CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`) and prints one pass/fail
+line with no email address or secret.
 
 ### Runtime pins
 

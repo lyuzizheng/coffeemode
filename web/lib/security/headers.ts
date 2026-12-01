@@ -35,6 +35,9 @@
  *   target and image host.
  * - Auth service: the client only calls same-origin `/api/auth/*`; the
  *   realtime/WebSocket path is unused, so no `wss:` exception is granted.
+ * - `accounts.google.com` / `appleid.apple.com` — OAuth start redirect
+ *   targets of the sign-in form. Nothing is loaded from them; the exception
+ *   is `form-action` only (BRAWUKA-1116).
  *
  * CSP notes:
  * - `script-src 'self' 'unsafe-inline'` plus the MapKit/Turnstile hosts.
@@ -52,9 +55,12 @@
  *   Google OAuth avatar URLs pass through when absolute
  *   (`lh3.googleusercontent.com` covers the Google-sign-in avatar case).
  * - `frame-src` is Turnstile-only (challenge iframe) — no YouTube/Vimeo
- *   embeds exist. `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`
- *   close plugin/form exfiltration. `frame-ancestors 'self'`
- *   mirrors the existing `X-Frame-Options: SAMEORIGIN`.
+ *   embeds exist. `object-src 'none'` and `base-uri 'self'` close plugin and
+ *   base-tag injection. `form-action` is `'self'` plus the two OAuth provider
+ *   origins (BRAWUKA-1116): the sign-in form posts same-origin to
+ *   `/auth/sign-in`, and that route answers `303` to the provider, so Chrome
+ *   checks the provider against `form-action` as the form's redirect target.
+ *   `frame-ancestors 'self'` mirrors the existing `X-Frame-Options: SAMEORIGIN`.
  */
 
 /** Hosts the browser may load scripts from (MapKit SDK + Turnstile widget). */
@@ -74,6 +80,17 @@ const IMG_SRC_EXTRA =
 
 /** Local MinIO origin — dev-only exception for presign PUTs and image serving. */
 const DEV_EXTRA = "http://localhost:9000";
+
+/**
+ * OAuth provider origins the sign-in form may redirect to (BRAWUKA-1116).
+ *
+ * The form posts same-origin to `/auth/sign-in`; the route answers `303` with
+ * the provider's authorization URL. Chrome applies `form-action` to the
+ * redirect target of a form submission, so `'self'` alone blocked the Google
+ * hop and the browser never navigated. Both providers in
+ * `lib/auth/providers.ts` are granted; no other navigation target is.
+ */
+const FORM_ACTION_EXTRA = "https://accounts.google.com https://appleid.apple.com";
 
 /**
  * Cloudflare Web Analytics beacon hosts. The zone edge injects the beacon
@@ -126,7 +143,7 @@ export function contentSecurityPolicy(
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
-    "form-action 'self'",
+    "form-action 'self' " + FORM_ACTION_EXTRA,
     "frame-ancestors 'self'",
   ];
   if (isProduction) directives.push("upgrade-insecure-requests");

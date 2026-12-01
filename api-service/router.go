@@ -8,6 +8,7 @@ import (
 
 	handlercore "coffeemode-api/handler"
 	handlercafes "coffeemode-api/handler/cafes"
+	handlercheckins "coffeemode-api/handler/checkins"
 	handlerimages "coffeemode-api/handler/images"
 	handlerplaces "coffeemode-api/handler/places"
 	handlersystem "coffeemode-api/handler/system"
@@ -23,6 +24,7 @@ func registerRoutes(r *server.Hertz) {
 	registerPlacesRoutes(api)
 	registerImagesRoutes(api)
 	registerCafesRoutes(api)
+	registerCheckInsRoutes(api)
 }
 
 func registerSystemRoutes(api *route.RouterGroup) {
@@ -161,5 +163,56 @@ func registerCafesRoutes(api *route.RouterGroup) {
 		middleware.BetaGateMiddleware(),
 		middleware.RateLimitMiddleware("cafes-write"),
 		handlercore.WrapCustomHandler(handlercafes.SetVisibility),
+	)
+	cafes.GET(
+		"/:id/checkins",
+		middleware.OptionalAuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-read"),
+		handlercore.WrapCustomHandler(handlercheckins.ListForCafe),
+	)
+}
+
+func registerCheckInsRoutes(api *route.RouterGroup) {
+	checkins := api.Group("/checkins")
+	checkins.POST(
+		"",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-write"),
+		handlercheckins.Create,
+	)
+	// Static /last must be registered before /:id so Hertz does not match "last" as :id.
+	checkins.GET(
+		"/last",
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-read"),
+		handlercore.WrapCustomHandler(handlercheckins.GetLast),
+	)
+	checkins.PATCH(
+		"/:id",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-write"),
+		handlercore.WrapCustomHandler(handlercheckins.Update),
+	)
+	checkins.DELETE(
+		"/:id",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-write"),
+		handlercore.WrapCustomHandler(handlercheckins.Delete),
+	)
+	checkins.POST(
+		"/:id/like",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-write"),
+		handlercore.WrapCustomHandler(handlercheckins.ToggleLike),
 	)
 }

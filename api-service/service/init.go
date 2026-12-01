@@ -6,6 +6,7 @@ import (
 	"coffeemode-api/config"
 	dalauth "coffeemode-api/dal/auth"
 	dalcafes "coffeemode-api/dal/cafes"
+	dalcheckins "coffeemode-api/dal/checkins"
 	dalimages "coffeemode-api/dal/images"
 	"coffeemode-api/dal/model"
 	"coffeemode-api/dal/postgres"
@@ -17,6 +18,7 @@ import (
 	"coffeemode-api/integration/turnstile"
 	serviceauth "coffeemode-api/service/auth"
 	servicecafes "coffeemode-api/service/cafes"
+	servicecheckins "coffeemode-api/service/checkins"
 	serviceimages "coffeemode-api/service/images"
 	serviceplaces "coffeemode-api/service/places"
 	servicestats "coffeemode-api/service/stats"
@@ -55,6 +57,13 @@ func Init() {
 		cafesRepo,
 		servicestats.GetService(),
 		serviceplaces.GetService(),
+		serviceimages.GetService(),
+	)
+
+	checkinsRepo := dalcheckins.NewRepository(pool, queries)
+	servicecheckins.Init(
+		checkinsRepo,
+		servicestats.GetService(),
 		serviceimages.GetService(),
 	)
 }

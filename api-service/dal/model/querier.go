@@ -12,6 +12,7 @@ import (
 
 type Querier interface {
 	AcquireAccountWriteLock(ctx context.Context, dollar_1 string) error
+	AcquireCreateCheckInLock(ctx context.Context, arg AcquireCreateCheckInLockParams) error
 	AutoResolveNavigations(ctx context.Context, arg AutoResolveNavigationsParams) error
 	CafeExistsForViewer(ctx context.Context, arg CafeExistsForViewerParams) (int32, error)
 	CafeExistsPublic(ctx context.Context, id pgtype.UUID) (int32, error)
@@ -24,7 +25,11 @@ type Querier interface {
 	FindCafeByExternalID(ctx context.Context, arg FindCafeByExternalIDParams) (pgtype.UUID, error)
 	FindSessionByToken(ctx context.Context, token string) (FindSessionByTokenRow, error)
 	GetCafeVisibilityRow(ctx context.Context, id pgtype.UUID) (GetCafeVisibilityRowRow, error)
+	GetCheckInCafeID(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
+	GetCheckInLikesCount(ctx context.Context, id pgtype.UUID) (int32, error)
+	GetLastCheckInForCafe(ctx context.Context, arg GetLastCheckInForCafeParams) (GetLastCheckInForCafeRow, error)
 	InsertFirstCheckin(ctx context.Context, arg InsertFirstCheckinParams) (pgtype.UUID, error)
+	InsertRegularCheckIn(ctx context.Context, arg InsertRegularCheckInParams) (pgtype.UUID, error)
 	IsBetaEmailAllowed(ctx context.Context, lower string) (bool, error)
 	ListActiveRuntimeConfig(ctx context.Context, keys []string) ([]RuntimeConfig, error)
 	ListCafeSitemapEntries(ctx context.Context) ([]ListCafeSitemapEntriesRow, error)
@@ -35,14 +40,19 @@ type Querier interface {
 	LockCafeForUpdate(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
 	LockCafeWorkStatsForUpdate(ctx context.Context, id pgtype.UUID) ([]byte, error)
 	LockCallerLiveCheckins(ctx context.Context, arg LockCallerLiveCheckinsParams) ([]LockCallerLiveCheckinsRow, error)
+	LockCheckInForUpdate(ctx context.Context, id pgtype.UUID) (LockCheckInForUpdateRow, error)
 	Ping(ctx context.Context) (int32, error)
 	PurgeCafeGalleryBySourceIDs(ctx context.Context, arg PurgeCafeGalleryBySourceIDsParams) error
 	RecordUploadIntent(ctx context.Context, arg RecordUploadIntentParams) error
 	RefreshSessionExpiry(ctx context.Context, arg RefreshSessionExpiryParams) (int64, error)
+	RemoveGalleryPhotos(ctx context.Context, arg RemoveGalleryPhotosParams) error
+	SelectIdempotentCheckIn(ctx context.Context, arg SelectIdempotentCheckInParams) (pgtype.UUID, error)
 	SelectLivePhotoReferences(ctx context.Context, dollar_1 []string) ([]string, error)
 	SelectPhotoReferences(ctx context.Context, dollar_1 []string) ([]string, error)
+	SelectRecentCheckIn(ctx context.Context, arg SelectRecentCheckInParams) (pgtype.UUID, error)
 	SetCheckinPhotos(ctx context.Context, arg SetCheckinPhotosParams) error
 	SoftDeleteCallerCheckins(ctx context.Context, arg SoftDeleteCallerCheckinsParams) error
+	SoftDeleteCheckIn(ctx context.Context, id pgtype.UUID) error
 	TransferCafeOwnership(ctx context.Context, arg TransferCafeOwnershipParams) error
 	UpdateCafeVisibility(ctx context.Context, arg UpdateCafeVisibilityParams) error
 	UpdateCafeWorkStats(ctx context.Context, arg UpdateCafeWorkStatsParams) error

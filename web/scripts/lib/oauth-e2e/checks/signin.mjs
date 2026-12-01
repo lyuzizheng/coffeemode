@@ -9,6 +9,7 @@
 import { assert, shot } from "../../gate-assert.mjs";
 import { completeSignIn, newOAuthContext, startGoogleSignIn } from "../browser.mjs";
 import { assertSessionCookie, assertViewer, expectSignedIn } from "../records.mjs";
+import { startOAuthStack } from "../stack.mjs";
 
 /**
  * Click "Continue with Google" and stop at the provider.
@@ -40,5 +41,40 @@ export async function completeCheck({ base, db, slug, identity, state }) {
     await shot(page, slug, "signed-in");
   } finally {
     await context.close();
+  }
+}
+
+/**
+ * The staging origin condition: `X-Forwarded-Proto: http` on the POST while
+ * the visitor is on `https`.
+ *
+ * This is the BRAWUKA-1113 shape: the tunnel reaches Traefik over plain HTTP
+ * and Traefik re-sets the header from that hop (ADR-0009), so the callback
+ * origin must come from the validated `Origin` header. A regression to
+ * `getRedirectOrigin` would put `http://…` in `redirect_uri` and fail
+ * `startGoogleSignIn`'s assertion. The main stack announces `https`; this
+ * variant reproduces the deployed header set.
+ */
+export async function startHttpProtoCheck({ dbUrl, certDir, browser, slug, identity }) {
+  const stack = await startOAuthStack({
+    dbUrl,
+    certDir,
+    betaMode: "1",
+    writeProto: "http",
+  });
+  try {
+    const context = await newOAuthContext(browser);
+    try {
+      const started = await startGoogleSignIn(context, identity, { base: stack.base, slug });
+      const redirectUri = new URL(started.googleUrl).searchParams.get("redirect_uri");
+      assert(
+        redirectUri === `${stack.base}/auth/callback`,
+        `redirect_uri is ${redirectUri} with X-Forwarded-Proto: http — the validated Origin did not win`,
+      );
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await stack.stop();
   }
 }

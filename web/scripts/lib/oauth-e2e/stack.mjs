@@ -158,7 +158,7 @@ function createLifecycle({ authEnv, authPort, initialAuth, web, proxy, fakeGoogl
  * @param {string} options.betaMode      `BETA_MODE` value for the web server
  * @param {(line: string) => void} [options.onAuthLog] service log sink
  */
-export async function startOAuthStack({ dbUrl, certDir, betaMode = "1", onAuthLog }) {
+export async function startOAuthStack({ dbUrl, certDir, betaMode = "1", writeProto = "https", onAuthLog }) {
   const ports = await Promise.all([getFreePort(), getFreePort(), getFreePort(), getFreePort(), getFreePort()]);
   const [webPort, authPort, fakeGooglePort, consentPort, tlsPort] = ports;
   const base = `https://localhost:${tlsPort}`;
@@ -176,7 +176,7 @@ export async function startOAuthStack({ dbUrl, certDir, betaMode = "1", onAuthLo
     betaMode,
     onLog: onAuthLog,
   });
-  const proxy = await startHttpsProxy({ targetPort: webPort, port: tlsPort, certificate });
+  const proxy = await startHttpsProxy({ targetPort: webPort, port: tlsPort, certificate, writeProto });
   const lifecycle = createLifecycle({
     authEnv,
     authPort,

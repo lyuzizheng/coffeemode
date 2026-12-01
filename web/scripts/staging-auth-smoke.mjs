@@ -44,6 +44,25 @@ function accessHeaders() {
   };
 }
 
+/**
+ * Attach the Access service token to the base origin ONLY.
+ *
+ * `context.setExtraHTTPHeaders()` is global: it would send the token to
+ * `accounts.google.com` on the sign-in redirect and to every third-party
+ * subresource. The repository already documents that leak (F6) in
+ * `scripts/agent-qa/access-inject.mjs` and bans the mechanism. Scoping with
+ * `context.route` keeps the token on the deployment's own origin.
+ */
+async function scopeAccessToBase(context) {
+  const headers = accessHeaders();
+  if (Object.keys(headers).length === 0) return;
+  await context.route(`${base}/**`, (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), ...headers },
+    }),
+  );
+}
+
 async function main() {
   if (!accessId || !accessSecret) {
     console.error(
@@ -57,7 +76,7 @@ async function main() {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ ignoreHTTPSErrors: false, locale: "en-US" });
-    await context.setExtraHTTPHeaders(accessHeaders());
+    await scopeAccessToBase(context);
     const page = await context.newPage();
     const consoleLines = [];
     page.on("console", (message) => consoleLines.push(message.text()));
@@ -96,6 +115,9 @@ async function main() {
     }
     if (!google.searchParams.get("state")) return fail("no OAuth state in the provider URL");
     if (!google.searchParams.get("code_challenge")) return fail("no PKCE code_challenge");
+    if (google.searchParams.get("code_challenge_method") !== "S256") {
+      return fail(`code_challenge_method is ${google.searchParams.get("code_challenge_method")}`);
+    }
 
     const cookie = (await context.cookies()).find((entryCookie) => entryCookie.name === STATE_COOKIE);
     if (!cookie) return fail(`${STATE_COOKIE} was not stored`);

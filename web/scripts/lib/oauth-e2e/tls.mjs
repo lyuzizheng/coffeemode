@@ -75,7 +75,7 @@ export function ensureSelfSignedCertificate(dir) {
  * @param {{ targetPort: number, port: number, certificate: { key: Buffer, cert: Buffer } }} options
  * @returns {Promise<import("node:https").Server>}
  */
-export async function startHttpsProxy({ targetPort, port, certificate }) {
+export async function startHttpsProxy({ targetPort, port, certificate, writeProto = "https" }) {
   const server = createServer({ key: certificate.key, cert: certificate.cert }, (req, res) => {
     // Writes (the server-action POSTs that clear cookies) must announce https
     // so Next emits `Secure` on `__Secure-` cookies. Reads must NOT: the
@@ -83,8 +83,12 @@ export async function startHttpsProxy({ targetPort, port, certificate }) {
     // `http://<listener>`, and an https announcement makes that in-process
     // rewrite look like an external TLS fetch (EPROTO). Page reads never set
     // cookies through Next, so nothing is lost.
+    //
+    // `writeProto: "http"` reproduces the staging tunnel hop (ADR-0009): the
+    // browser origin is https but `X-Forwarded-Proto` is http, so the callback
+    // origin must come from the validated `Origin` header (BRAWUKA-1113).
     const isWrite = req.method !== "GET" && req.method !== "HEAD";
-    const forwarded = isWrite ? { "x-forwarded-proto": "https" } : {};
+    const forwarded = isWrite ? { "x-forwarded-proto": writeProto } : {};
     const upstream = httpRequest(
       {
         host: "127.0.0.1",

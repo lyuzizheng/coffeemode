@@ -9,17 +9,58 @@
  */
 import { assert, shot } from "../../gate-assert.mjs";
 import { SESSION_COOKIE, sessionCookie, signedInContext, viewerCookie } from "../browser.mjs";
-import { plantPersistedCache, readPersistedCache } from "../idb.mjs";
+import { plantPersistedCache, waitForForeignCacheDropped } from "../idb.mjs";
 import { assertViewer, expectSignedIn, scalar } from "../records.mjs";
+
+/** Poll until `read()` reports the condition, or fail. */
+async function waitForCondition(check, message, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(message);
+}
 
 /** Poll until the browser's session cookie is gone (or time out). */
 async function waitForSessionCookieGone(context, base, timeoutMs = 20000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!(await sessionCookie(context, base))) return;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  throw new Error(`${SESSION_COOKIE} still present ${timeoutMs}ms after sign-out`);
+  await waitForCondition(
+    async () => !(await sessionCookie(context, base)),
+    `${SESSION_COOKIE} still present ${timeoutMs}ms after sign-out`,
+    timeoutMs,
+  );
+}
+
+/**
+ * Record the session-cookie deletions carried by the sign-out server-action
+ * response ONLY.
+ *
+ * Sampling every response lets the proxy's post-sign-out navigation mask the
+ * action: `proxy-session.ts` finds no live row and emits its own `Secure`
+ * deletion. The contract under test is the header the ACTION writes, so the
+ * collector keeps POST responses and ignores the follow-up navigation.
+ */
+function collectActionDeletions(page) {
+  const deletions = [];
+  page.on("response", (response) => {
+    if (response.request().method() !== "POST") return;
+    void response
+      .allHeaders()
+      .then((headers) => {
+        const raw = headers["set-cookie"];
+        if (!raw) return;
+        for (const value of raw.split("\n")) {
+          if (value.startsWith(`${SESSION_COOKIE}=`)) deletions.push(value);
+        }
+      })
+      .catch(() => {});
+  });
+  return deletions;
+}
+
+/** True when a `Set-Cookie` value carries the `Secure` attribute. */
+function hasSecureAttribute(value) {
+  return /(?:^|;)\s*Secure(?:;|$)/i.test(value);
 }
 
 /**
@@ -76,32 +117,24 @@ async function signOutFallback({ base, db, browser, identity, slug, stack }) {
     const down = await context.request.get(`${base}/api/auth/ok`);
     assert(down.status() >= 500, `the auth service still answers (${down.status()}) — fallback not exercised`);
 
-    const deletions = [];
-    page.on("response", (response) => {
-      // `headers()` omits `set-cookie`; `allHeaders()` keeps it (repeated
-      // headers are joined with a newline).
-      void response
-        .allHeaders()
-        .then((headers) => {
-          const raw = headers["set-cookie"];
-          if (!raw) return;
-          for (const value of raw.split("\n")) {
-            if (value.startsWith(`${SESSION_COOKIE}=`)) deletions.push(value);
-          }
-        })
-        .catch(() => {});
-    });
-
+    const deletions = collectActionDeletions(page);
     await page.getByRole("button", { name: /Sign out|退出登录/i }).click();
     await waitForSessionCookieGone(context, base);
-    await page.waitForTimeout(400);
+    await waitForCondition(
+      async () => deletions.length > 0,
+      "the sign-out action response carried no session-cookie deletion",
+      5000,
+    );
     assert(
       !(await scalar(db, "select id from auth_session where id = $1", [rows.session.id])),
       "the local session delete did not run while the auth service was down",
     );
+    // Every deletion the ACTION writes must carry Secure: Chrome drops an
+    // unsafe deletion of a `__Secure-` cookie, leaving the browser signed in.
+    const unsafe = deletions.filter((value) => !hasSecureAttribute(value));
     assert(
-      deletions.some((value) => /(?:^|;)\s*Secure(?:;|$)/i.test(value)),
-      `${SESSION_COOKIE} was cleared without Secure — Chrome drops that deletion on a __Secure- name (headers: ${JSON.stringify(deletions.slice(0, 3))})`,
+      unsafe.length === 0,
+      `${SESSION_COOKIE} was deleted without Secure by the sign-out action: ${JSON.stringify(unsafe)}`,
     );
     await shot(page, slug, "signed-out-fallback");
   } finally {
@@ -110,23 +143,28 @@ async function signOutFallback({ base, db, browser, identity, slug, stack }) {
   }
 }
 
-/** Sign in as the first account, plant its cache entry, then switch accounts. */
+/** Sign in as the first account, then prove the second never hydrates its cache. */
 export async function switchCheck({ base, db, browser, slug, identities }) {
   const [first, second] = identities;
-  const ownerId = await seedFirstAccountAndCache({ base, db, browser, slug, identity: first });
+  const firstUserId = await signInFirstAccount({ base, db, browser, slug, identity: first });
 
   const next = await signedInContext(browser, second, { base, slug });
   try {
     const rows = await expectSignedIn(db, next.page, second, { base });
-    assert(rows.user.id !== ownerId, "the second sign-in reused the first account");
+    assert(rows.user.id !== firstUserId, "the second sign-in reused the first account");
     await assertViewer(next.context, base, rows.user.id);
 
-    // Loading the app runs `restoreClient`; a foreign owner must be deleted.
+    // Each browser context has isolated storage, so the previous account's
+    // cache must be PLANTED in this context: that is the only way the
+    // foreign-owner drop in `lib/query/persister.ts` can be exercised.
+    const plantedOwner = await plantPersistedCache(next.page, firstUserId);
+    assert(plantedOwner === firstUserId, "the foreign cache fixture was not written");
+
     await next.page.goto(`${base}/`, { waitUntil: "domcontentloaded" });
-    const persisted = await readPersistedCache(next.page);
+    const after = await waitForForeignCacheDropped(next.page, firstUserId);
     assert(
-      !persisted || persisted.owner === rows.user.id,
-      "the previous account's persisted query cache was hydrated for the new account",
+      !after || after.owner === rows.user.id,
+      "the first account's persisted query cache survived under the second account",
     );
     await shot(next.page, slug, "account-switch");
   } finally {
@@ -134,14 +172,13 @@ export async function switchCheck({ base, db, browser, slug, identities }) {
   }
 }
 
-/** First account session + a persisted cache entry it owns; returns its id. */
-async function seedFirstAccountAndCache({ base, db, browser, slug, identity }) {
+/** First account session (closed before the switch); returns its user id. */
+async function signInFirstAccount({ base, db, browser, slug, identity }) {
   const first = await signedInContext(browser, identity, { base, slug });
   try {
     const rows = await expectSignedIn(db, first.page, identity, { base });
     const viewer = await viewerCookie(first.context, base);
     assert(viewer?.value === rows.user.id, "the first account has no viewer cookie");
-    await plantPersistedCache(first.page, rows.user.id);
     return rows.user.id;
   } finally {
     await first.context.close();

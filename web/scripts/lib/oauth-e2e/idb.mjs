@@ -8,19 +8,35 @@
  */
 import { PERSISTER } from "./browser.mjs";
 
-/** Write a cache entry owned by `owner` into the page's IndexedDB. */
+/**
+ * Write a cache entry owned by `owner` into the page's IndexedDB and return
+ * the owner read back.
+ *
+ * Write and read happen in one page evaluation: a separate round trip lets the
+ * live persister overwrite the fixture between them, which would make the
+ * account-switch check vacuous.
+ */
 export async function plantPersistedCache(page, owner) {
-  await page.evaluate(
+  return page.evaluate(
     async ({ dbName, storeName, key, ownerId }) => {
-      await new Promise((resolve, reject) => {
+      return new Promise((resolve, reject) => {
         const open = indexedDB.open(dbName, 1);
         open.onupgradeneeded = () => open.result.createObjectStore(storeName);
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
+          // Write and read back inside one transaction: the live persister
+          // cannot interleave, so the returned owner proves what was stored.
           const tx = open.result.transaction(storeName, "readwrite");
-          tx.objectStore(storeName).put({ owner: ownerId, client: { queries: [] } }, key);
-          tx.oncomplete = () => resolve(undefined);
+          const store = tx.objectStore(storeName);
+          store.put({ owner: ownerId, client: { queries: [] } }, key);
+          const get = store.get(key);
+          let owner = null;
+          get.onsuccess = () => {
+            owner = get.result?.owner ?? null;
+          };
+          tx.oncomplete = () => resolve(owner);
           tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error ?? new Error("indexedDB transaction aborted"));
         };
       });
     },
@@ -49,4 +65,22 @@ export async function readPersistedCache(page) {
       }),
     PERSISTER,
   );
+}
+
+/**
+ * Wait until the entry no longer carries `ownerId`.
+ *
+ * `restoreClient` deletes a foreign-owner entry while the app mounts and then
+ * persists the current viewer's data, so the stable assertion is "the foreign
+ * owner is gone" — not "the key is absent". Returns the final entry.
+ */
+export async function waitForForeignCacheDropped(page, ownerId, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  let entry = await readPersistedCache(page);
+  while (Date.now() < deadline) {
+    if (!entry || entry.owner !== ownerId) return entry;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    entry = await readPersistedCache(page);
+  }
+  throw new Error(`the cache entry owned by ${ownerId} survived ${timeoutMs}ms`);
 }

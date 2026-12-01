@@ -85,22 +85,12 @@ const MUTATIONS = [
     reason: "CSP blocks the provider redirect (BRAWUKA-1116)",
   },
   {
-    name: "signout-delete-omits-secure",
+    name: "signout-without-secure",
     file: "lib/auth/actions.ts",
-    from: `  for (const name of sessionCookieNames()) {
-    cookieStore.set(name, "", {
-      path: "/",
-      maxAge: 0,
-      httpOnly: true,
-      sameSite: "lax",
-      secure: name.startsWith("__Secure-"),
-    });
-  }`,
-    to: `  for (const name of sessionCookieNames()) {
-    cookieStore.delete(name);
-  }`,
+    from: `secure: name.startsWith("__Secure-"),`,
+    to: "secure: false,",
     check: "signout",
-    reason: "the sign-out deletion loses Secure, so Chrome drops it for a __Secure- name (BRAWUKA-1055 P1-3)",
+    reason: "the sign-out deletion omits Secure, so Chrome drops it for a __Secure- name (BRAWUKA-1055 P1-3)",
   },
   {
     name: "revocation-cached",
@@ -168,15 +158,22 @@ for (const mutation of mutations) {
     const result = run(process.execPath, ["scripts/auth-oauth-e2e.mjs"], {
       AUTH_E2E_ONLY: mutation.check,
     });
+    const combined = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+    // A crash is not proof: the owning check must print its own FAIL line.
+    // A top-level harness error (no build, unreachable DB, stack failure)
+    // exits non-zero without one.
+    const owningLine = combined
+      .split("\n")
+      .find((entry) => entry.startsWith(`[auth-e2e] FAIL ${mutation.check} —`));
     if (result.status === 0) {
       failures.push(`${mutation.name}: the ${mutation.check} check PASSED on a mutated build`);
       process.stdout.write(`[mutations] FAIL ${mutation.name} — suite stayed green\n`);
+    } else if (!owningLine) {
+      const tail = combined.trim().split("\n").slice(-3).join(" | ");
+      failures.push(`${mutation.name}: the suite failed outside the ${mutation.check} check (startup/crash): ${tail}`);
+      process.stdout.write(`[mutations] FAIL ${mutation.name} — no owning-check failure line\n`);
     } else {
-      const combined = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-      const line = combined
-        .split("\n")
-        .find((entry) => entry.includes("[auth-e2e] FAIL")) ?? "(no failure line)";
-      process.stdout.write(`[mutations] ok ${mutation.name} — ${line.trim()}\n`);
+      process.stdout.write(`[mutations] ok ${mutation.name} — ${owningLine.trim()}\n`);
     }
   } catch (error) {
     failures.push(`${mutation.name}: ${error.message}`);

@@ -170,8 +170,9 @@ Checks, each selectable with `AUTH_E2E_ONLY`:
 | --- | --- |
 | `start` | the form reaches `accounts.google.com` with `client_id`, `redirect_uri=<origin>/auth/callback`, `state` and a PKCE S256 challenge, the `__Secure-cm_auth.state` cookie is stored (Path=/, HttpOnly, Secure), and no CSP `form-action` violation fired |
 | `complete` | the callback writes `auth_user`, `auth_account`, `auth_session` and the profile row, stores the session cookie and renders the signed-in surface |
-| `signout` | the `__Secure-` session cookie is cleared with `Secure`, the session row is deleted, and the next request is anonymous — with the auth service up and down |
-| `switch` | a second account gets a new `cm_viewer` cache key and never hydrates the first account's persisted query cache |
+| `start-http-proto` | the staging origin condition: the POST carries `X-Forwarded-Proto: http` while the visitor is on `https` (ADR-0009), and `redirect_uri` still comes from the validated `Origin` header (the BRAWUKA-1113 class) |
+| `signout` | every `__Secure-` session-cookie deletion written by the sign-out server-action response itself carries `Secure`, the session row is deleted, and the next request is anonymous — with the auth service up and down. The follow-up navigation is not sampled: its proxy deletion would mask a missing attribute on the action |
+| `switch` | a second account gets a new `cm_viewer` cache key, and a cache entry planted in its context with the first account's owner id is dropped rather than hydrated |
 | `revoke` | revoking the allowlist row refuses the very next page request and API call (no cached "allowed") |
 | `operator` | `beta-allowlist.mjs remove` deletes the live `auth_session` rows |
 

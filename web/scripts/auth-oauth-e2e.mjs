@@ -43,7 +43,7 @@ import { clearGateArtifacts } from "./lib/e2e-artifacts.mjs";
 import { DEFAULT_DATABASE_URL, setupDbFixtures, teardownDbFixtures } from "./lib/e2e-fixtures.mjs";
 import { postgresReachable, startOAuthStack } from "./lib/oauth-e2e/stack.mjs";
 import { invite, resetIdentity } from "./lib/oauth-e2e/records.mjs";
-import { completeCheck, startCheck } from "./lib/oauth-e2e/checks/signin.mjs";
+import { completeCheck, startCheck, startHttpProtoCheck } from "./lib/oauth-e2e/checks/signin.mjs";
 import { signOutCheck, switchCheck } from "./lib/oauth-e2e/checks/session.mjs";
 import { operatorCheck, revokeCheck } from "./lib/oauth-e2e/checks/revocation.mjs";
 
@@ -69,6 +69,7 @@ const SECOND = {
 const CHECKS = [
   ["start", startCheck],
   ["complete", completeCheck],
+  ["start-http-proto", startHttpProtoCheck],
   ["signout", signOutCheck],
   ["switch", switchCheck],
   ["revoke", revokeCheck],
@@ -79,7 +80,17 @@ const only = (process.env.AUTH_E2E_ONLY ?? "")
   .split(",")
   .map((value) => value.trim())
   .filter(Boolean);
-const shouldRun = (name) => only.length === 0 || only.includes(name);
+
+/** A check that cannot run without another one's state. */
+const PREREQUISITES = { complete: ["start"] };
+
+const requested = only.length === 0 ? CHECKS.map(([name]) => name) : only;
+const effective = new Set(requested);
+for (const name of requested) {
+  for (const dependency of PREREQUISITES[name] ?? []) effective.add(dependency);
+}
+/** Run set after prerequisites: `AUTH_E2E_ONLY=complete` also runs `start`. */
+const shouldRun = (name) => effective.has(name);
 
 let browser = null;
 let db = null;
@@ -133,6 +144,7 @@ async function main() {
     base: stack.base,
     db,
     dbUrl,
+    certDir: join(root, ".e2e-artifacts", SLUG, "tls"),
     browser,
     root,
     slug: SLUG,

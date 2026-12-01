@@ -30,15 +30,13 @@ function nextClientIp() {
 }
 
 /**
- * A context with the suite's two browser-level behaviours installed:
- * CSP-violation capture on every document, and stubs for the third-party
- * map/telemetry boundaries the pages load.
+ * A context with stubs for the third-party map/telemetry boundaries the pages
+ * load, plus a distinct `cf-connecting-ip`.
  *
- * Each context carries a distinct `cf-connecting-ip`. The auth service keys
- * Better Auth's sign-in rate limiter on that header (`advanced.ipAddress`), so
- * without it six sign-ins in one suite share a bucket and the last one gets
- * 429. A per-context address keeps the real limiter in the loop instead of
- * disabling it.
+ * The auth service keys Better Auth's sign-in rate limiter on that header
+ * (`advanced.ipAddress`), so without it six sign-ins in one suite share a
+ * bucket and the last one gets 429. A per-context address keeps the real
+ * limiter in the loop instead of disabling it.
  */
 export async function newOAuthContext(browser, options = {}) {
   const context = await browser.newContext({
@@ -48,15 +46,6 @@ export async function newOAuthContext(browser, options = {}) {
     ...options,
   });
   await context.setExtraHTTPHeaders({ "cf-connecting-ip": nextClientIp() });
-  await context.addInitScript(() => {
-    window.__cspViolations = [];
-    document.addEventListener("securitypolicyviolation", (event) => {
-      window.__cspViolations.push({
-        directive: event.violatedDirective,
-        blocked: event.blockedURI,
-      });
-    });
-  });
   await context.route("**/*apple-mapkit*", (route) => route.fulfill({ status: 200, body: "" }));
   await context.route("**/*maps.googleapis.com*", (route) =>
     route.fulfill({ status: 200, json: { status: "OK", results: [] } }),
@@ -146,7 +135,7 @@ export async function startGoogleSignIn(context, identity, { base, slug }) {
   );
 
   await shot(page, slug, "google-start");
-  return { page, state };
+  return { page, state, googleUrl };
 }
 
 /** Navigate the provider's approval back through the app callback. */

@@ -12,7 +12,16 @@
  * host-only at path `/`. {@link ensureSingleAccessCookie} purges every other
  * `CF_Authorization`, stamps a fresh host-only value, and verifies the jar.
  * Violations throw `env-failure:access-cookie-shadowed` before the first
- * navigation instead of burning a round on the login page.
+ * journey instead of burning a round on the login page.
+ *
+ * BRAWUKA-1121: ego lite 0.6.4.23 gates `Network.getAllCookies` and
+ * `Network.getCookies` behind `allow-ego-node-cdp-cookie-reads`, which is off
+ * by default. When the runtime refuses the read, the bootstrap falls back to a
+ * bounded purge — delete the cookie name for every domain that can reach the
+ * staging host — then proves the stamped cookie on a real navigation to the
+ * cheap JSON probe. The jar is then structurally guaranteed to hold exactly
+ * one canonical cookie, and the navigation is the fail-closed evidence. Both
+ * paths return `verification` so the round log names the mode it used.
  *
  * Usage in an ego-browser Node script (absolute path; that runtime does not
  * inherit the shell's cwd):
@@ -49,6 +58,17 @@ export const AGENT_QA_EGO_PROFILE_ID = "Default";
  * header-injection hosts (`AGENT_QA_ACCESS_HOSTS`) never authorize credentials.
  */
 export const AGENT_QA_CREDENTIAL_ORIGIN = "https://staging.cafemood.app";
+
+/**
+ * Cheap, Access-protected Document target for the unreadable-jar fallback. The
+ * app serves it as public JSON, but Cloudflare Access still gates it at the
+ * edge — a browser without a working `CF_Authorization` lands on the Access
+ * login page instead. Never point this at a stateful route.
+ */
+export const AGENT_QA_VERIFY_PATH = "/api/health";
+
+/** Content type the probe answers with; an Access challenge page is HTML. */
+export const AGENT_QA_VERIFY_CONTENT_TYPE = "application/json";
 
 /**
  * Resolve the dedicated QA profile from `profiles()`. Fail-closed; never falls
@@ -348,7 +368,111 @@ export async function purgeShadowingAccessCookies(page, host) {
 }
 
 /**
+ * True when the runtime refuses cookie reads over the Node CDP bridge.
+ *
+ * ego lite 0.6.4.23 gates `Network.getAllCookies` / `Network.getCookies`
+ * behind `allow-ego-node-cdp-cookie-reads` (`kAllowEgoNodeCdpCookieReads`),
+ * off by default. It is a capability gate, not a transient failure: no retry
+ * can pass it, and the only supported switches are an Owner GUI setting or a
+ * runtime downgrade.
+ *
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+export function isCookieReadGatedError(error) {
+  return /reading cookies is not allowed/i.test(String(error?.message ?? error));
+}
+
+/**
+ * Every cookie domain that can reach `host` under RFC 6265 §5.4: the exact
+ * host (host-only and dotted) plus every parent domain that keeps at least two
+ * labels. The parent's host-only form is excluded — Chromium never sends a
+ * host-only `cafemood.app` cookie to `staging.cafemood.app` — and so is a
+ * public suffix, which browsers refuse to store.
+ *
+ * @param {string} host request hostname
+ * @returns {string[]}
+ */
+export function accessCookiePurgeDomains(host) {
+  const normalized = String(host ?? "")
+    .toLowerCase()
+    .replace(/\.+$/, "");
+  if (normalized === "") return [];
+  const labels = normalized.split(".");
+  if (labels.some((label) => label === "")) return [];
+  const domains = [normalized, `.${normalized}`];
+  for (let index = 1; index < labels.length - 1; index += 1) {
+    domains.push(`.${labels.slice(index).join(".")}`);
+  }
+  return domains;
+}
+
+/**
+ * Delete every `CF_Authorization` that can reach `host` without reading the
+ * jar. `Network.deleteCookies` with a domain and no path removes every path
+ * for that domain (verified against Chromium 158 on 2026-12-02), so the
+ * bounded domain set from {@link accessCookiePurgeDomains} is complete: after
+ * this call the jar holds no applicable same-name cookie, whatever its path.
+ *
+ * This is the BRAWUKA-1121 fallback for runtimes that refuse jar reads. It
+ * cannot REPORT what it deleted, so it returns the targeted domains — deletion
+ * failures still throw.
+ *
+ * @param {{ cdp: (method: string, params?: unknown) => Promise<unknown> }} page ego-browser Page
+ * @param {string} host staging hostname
+ * @returns {Promise<string[]>} targeted cookie domains
+ */
+export async function purgeKnownAccessCookieDomains(page, host) {
+  const domains = accessCookiePurgeDomains(host);
+  for (const domain of domains) {
+    await page.cdp("Network.deleteCookies", { name: ACCESS_COOKIE_NAME, domain });
+  }
+  return domains;
+}
+
+/**
+ * Prove the stamped cookie authenticates a real browser navigation.
+ *
+ * Fallback for runtimes that refuse jar reads (ego lite 0.6.4.23+ with
+ * `allow-ego-node-cdp-cookie-reads` off). A working Access session lands on
+ * {@link AGENT_QA_VERIFY_PATH} and answers JSON; a missing or shadowed cookie
+ * lands on the Access login page — same host `/cdn-cgi/access/login/...`, or
+ * the team domain — or on an HTML challenge. Either way the round stops with
+ * `env-failure:access-cookie-shadowed` instead of spending a journey.
+ *
+ * The reported destination drops the query string: an Access login URL carries
+ * the original URL in `redirect_url`.
+ *
+ * @param {{ cdp: (method: string, params?: unknown) => Promise<unknown>,
+ *   goto: (url: string) => Promise<unknown>, url: () => Promise<string>,
+ *   evaluate: (fn: () => unknown) => Promise<unknown> }} page ego-browser Page
+ * @param {string} stagingUrl Access-protected HTTPS staging URL
+ * @returns {Promise<void>}
+ */
+export async function verifyAccessCookieByNavigation(page, stagingUrl) {
+  const origin = parseStagingUrl(stagingUrl).origin;
+  const probe = new URL(AGENT_QA_VERIFY_PATH, origin);
+  await page.goto(probe.href);
+  const finalUrl = new URL(String(await page.url()));
+  if (finalUrl.origin !== probe.origin || finalUrl.pathname !== probe.pathname) {
+    throw new Error(
+      `env-failure:access-cookie-shadowed — the bootstrap navigation ended at ${finalUrl.origin}${finalUrl.pathname} ` +
+        `instead of ${probe.origin}${probe.pathname}; the host-only ${ACCESS_COOKIE_NAME} did not authenticate the browser.`,
+    );
+  }
+  const contentType = String(await page.evaluate(() => globalThis.document?.contentType ?? ""));
+  if (!contentType.toLowerCase().startsWith(AGENT_QA_VERIFY_CONTENT_TYPE)) {
+    throw new Error(
+      `env-failure:access-cookie-shadowed — ${probe.pathname} answered content type "${contentType || "unknown"}" ` +
+        `instead of ${AGENT_QA_VERIFY_CONTENT_TYPE}; the Access session did not reach the staging origin.`,
+    );
+  }
+}
+
+/**
  * Assert the jar's single-cookie invariant. Safe to call before every journey.
+ * Requires cookie-read capability; callers on a gated runtime use
+ * {@link verifyAccessCookieByNavigation} instead.
  *
  * @param {{ cdp: (method: string, params?: unknown) => Promise<unknown> }} page ego-browser Page
  * @param {string} stagingUrl Access-protected HTTPS staging URL
@@ -365,24 +489,45 @@ export async function verifySingleAccessCookie(page, stagingUrl) {
 
 /**
  * Full bootstrap: purge shadows → fetch with the token pair → stamp host-only →
- * verify. Call once per round, before the first `goto()`. The fetch presents
- * the probe's own client identity; a bot challenge throws
+ * verify. Call once per round, before the first journey. The fetch presents the
+ * probe's own client identity; a bot challenge throws
  * `env-failure:access-probe-blocked` and ends the round.
+ *
+ * Verification has two modes. With cookie reads available it reads the jar
+ * back and requires exactly one canonical cookie. With the read gated it
+ * deletes the whole bounded domain set instead and then proves the cookie by
+ * navigating to {@link AGENT_QA_VERIFY_PATH} — the fallback performs one
+ * Document navigation, so the page is no longer blank when the call returns.
  *
  * Returns `accessLoginOrigin` (the JWT issuer origin) so the manifest probe can
  * pin a 302 to the configured Access login page. It is `null` for an opaque
  * token; the manifest probe then fails closed instead of accepting any tenant.
  *
- * @param {{ cdp: (method: string, params?: unknown) => Promise<unknown> }} page ego-browser Page
+ * @param {{ cdp: (method: string, params?: unknown) => Promise<unknown>,
+ *   goto: (url: string) => Promise<unknown>, url: () => Promise<string>,
+ *   evaluate: (fn: () => unknown) => Promise<unknown> }} page ego-browser Page
  * @param {{ stagingUrl: string, pair: { clientId: string, clientSecret: string }, fetchImpl?: typeof fetch }} opts
- * @returns {Promise<{ purgedDomains: string[], accessLoginOrigin: string | null }>}
+ * @returns {Promise<{ purgedDomains: string[], accessLoginOrigin: string | null,
+ *   verification: "cookie-jar" | "navigation" }>}
  */
 export async function ensureSingleAccessCookie(page, { stagingUrl, pair, fetchImpl }) {
   const url = parseStagingUrl(stagingUrl);
-  const purgedDomains = await purgeShadowingAccessCookies(page, url.hostname);
+  let readsAllowed = true;
+  let purgedDomains;
+  try {
+    purgedDomains = await purgeShadowingAccessCookies(page, url.hostname);
+  } catch (error) {
+    if (!isCookieReadGatedError(error)) throw error;
+    readsAllowed = false;
+    purgedDomains = await purgeKnownAccessCookieDomains(page, url.hostname);
+  }
   const value = await fetchAccessCookie(stagingUrl, pair, { fetchImpl });
   const accessLoginOrigin = readAccessTokenIssuer(value);
   await stampHostOnlyAccessCookie(page, stagingUrl, value);
-  await verifySingleAccessCookie(page, stagingUrl);
-  return { purgedDomains, accessLoginOrigin };
+  if (readsAllowed) {
+    await verifySingleAccessCookie(page, stagingUrl);
+  } else {
+    await verifyAccessCookieByNavigation(page, stagingUrl);
+  }
+  return { purgedDomains, accessLoginOrigin, verification: readsAllowed ? "cookie-jar" : "navigation" };
 }

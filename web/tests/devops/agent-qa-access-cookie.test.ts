@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   ACCESS_COOKIE_NAME,
   AGENT_QA_EGO_PROFILE_ID,
+  AGENT_QA_VERIFY_PATH,
+  accessCookiePurgeDomains,
   assertSingleHostOnlyAccessCookie,
   cookieDomainApplies,
   ensureSingleAccessCookie,
   fetchAccessCookie,
+  isCookieReadGatedError,
   isHostOnlyCookieFor,
+  purgeKnownAccessCookieDomains,
   readAccessCookieValue,
   readAccessTokenIssuer,
   resolveAgentQaProfile,
@@ -33,26 +37,49 @@ type CdpCookie = { name: string; value?: string; domain: string; path?: string }
 
 type CdpCall = { method: string; params?: Record<string, unknown> };
 
+type FakePageOptions = {
+  ignoreDeletes?: boolean;
+  /** Reproduce ego lite 0.6.4.23 with `allow-ego-node-cdp-cookie-reads` off. */
+  gated?: boolean;
+  error?: string;
+  /** Document the verification navigation lands on. */
+  landing?: string;
+  contentType?: string;
+};
+
 /**
  * In-memory Chromium jar for the CDP methods this module uses. `deleteCookies`
  * honours (name, domain, path) like the real Network domain; `getCookies`
- * filters by domain applicability, which is the part the bug depended on.
+ * filters by domain applicability, which is the part the bug depended on. With
+ * `gated` the jar cannot be read (the 0.6.4.23 gate) but deletes and stamps
+ * still work — the shape the fallback has to handle.
  */
-function fakePage(initial: CdpCookie[], { ignoreDeletes = false } = {}) {
+function fakePage(initial: CdpCookie[], options: FakePageOptions = {}) {
+  const { ignoreDeletes = false, gated = false, error, landing, contentType = "application/json" } = options;
   const jar = initial.map((cookie) => ({ path: "/", value: "", ...cookie })) as Required<CdpCookie>[];
   const calls: CdpCall[] = [];
+  const navigations: string[] = [];
+  let currentUrl = "about:blank";
 
   const page = {
     async cdp(method: string, params?: unknown): Promise<unknown> {
       const p = (params ?? {}) as Record<string, unknown>;
       calls.push({ method, params: p });
-      if (method === "Network.getAllCookies") return { cookies: jar.map((cookie) => ({ ...cookie })) };
+      if (method === "Network.getAllCookies") {
+        if (error) throw new Error(error);
+        if (gated) throw new Error("Reading cookies is not allowed");
+        return { cookies: jar.map((cookie) => ({ ...cookie })) };
+      }
       if (method === "Network.deleteCookies") {
         if (ignoreDeletes) return {};
-        const index = jar.findIndex(
-          (cookie) => cookie.name === p.name && cookie.domain === p.domain && cookie.path === (p.path ?? "/"),
-        );
-        if (index >= 0) jar.splice(index, 1);
+        // A domain-only delete removes every path, like Chromium's
+        // CookieDeletionInfo with no path filter.
+        for (let index = jar.length - 1; index >= 0; index -= 1) {
+          const cookie = jar[index];
+          if (cookie.name !== p.name || cookie.domain !== p.domain) continue;
+          if (p.path !== undefined && cookie.path !== p.path) continue;
+          jar.splice(index, 1);
+        }
         return {};
       }
       if (method === "Network.setCookie") {
@@ -70,9 +97,20 @@ function fakePage(initial: CdpCookie[], { ignoreDeletes = false } = {}) {
       }
       throw new Error(`fakePage does not implement ${method}`);
     },
+    async goto(url: string): Promise<unknown> {
+      navigations.push(url);
+      currentUrl = landing ?? url;
+      return {};
+    },
+    async url(): Promise<string> {
+      return currentUrl;
+    },
+    async evaluate(): Promise<unknown> {
+      return contentType;
+    },
   };
 
-  return { page, jar, calls };
+  return { page, jar, calls, navigations };
 }
 
 function fakeResponse(status: number, setCookies: string[] = []): Response {
@@ -360,7 +398,7 @@ describe("agent-QA Access cookie bootstrap (BRAWUKA-1026)", () => {
       }) as typeof fetch;
 
       await expect(ensureSingleAccessCookie(page, { stagingUrl: STAGING_URL, pair: PAIR, fetchImpl })).resolves.toEqual(
-        { purgedDomains: [".cafemood.app", STAGING_HOST], accessLoginOrigin: null },
+        { purgedDomains: [".cafemood.app", STAGING_HOST], accessLoginOrigin: null, verification: "cookie-jar" },
       );
 
       expect(jar.filter((cookie) => cookie.name === ACCESS_COOKIE_NAME)).toEqual([
@@ -476,6 +514,130 @@ describe("agent-QA Access cookie bootstrap (BRAWUKA-1026)", () => {
 
       expect(error?.message).toContain("env-failure:access-cookie-shadowed");
       expect(error?.message).not.toContain("secret-value");
+    });
+  });
+
+  // BRAWUKA-1121: ego lite 0.6.4.23 gates `Network.getAllCookies` behind
+  // `allow-ego-node-cdp-cookie-reads` (off by default), so the 2026-12-02
+  // scheduled round stopped before its first navigation. The bootstrap must
+  // keep the one-host-only-cookie guarantee without reading the jar: delete
+  // every domain that can reach the host, stamp, then prove the cookie on a
+  // real navigation to the JSON probe.
+  describe("unreadable jar fallback (BRAWUKA-1121)", () => {
+    it("covers the host and every parent domain that can send a cookie", () => {
+      expect(accessCookiePurgeDomains(STAGING_HOST)).toEqual([STAGING_HOST, `.${STAGING_HOST}`, ".cafemood.app"]);
+      expect(accessCookiePurgeDomains("a.b.cafemood.app")).toEqual([
+        "a.b.cafemood.app",
+        ".a.b.cafemood.app",
+        ".b.cafemood.app",
+        ".cafemood.app",
+      ]);
+      // The parent's host-only form never reaches a subdomain; a public suffix
+      // is refused by the browser, so neither belongs in the purge.
+      expect(accessCookiePurgeDomains("cafemood.app")).toEqual(["cafemood.app", ".cafemood.app"]);
+      expect(accessCookiePurgeDomains("")).toEqual([]);
+      expect(accessCookiePurgeDomains("staging..cafemood.app")).toEqual([]);
+    });
+
+    it("recognises the 0.6.4.23 capability gate and nothing else", () => {
+      expect(isCookieReadGatedError(new Error("Reading cookies is not allowed"))).toBe(true);
+      expect(isCookieReadGatedError(new Error("Network.getAllCookies failed"))).toBe(false);
+      expect(isCookieReadGatedError(undefined)).toBe(false);
+    });
+
+    it("deletes every domain-only shape without a path filter", async () => {
+      const { page, calls } = fakePage([], { gated: true });
+
+      await expect(purgeKnownAccessCookieDomains(page, STAGING_HOST)).resolves.toEqual([
+        STAGING_HOST,
+        `.${STAGING_HOST}`,
+        ".cafemood.app",
+      ]);
+      const deletes = calls.filter((call) => call.method === "Network.deleteCookies");
+      expect(deletes.map((call) => call.params)).toEqual([
+        { name: ACCESS_COOKIE_NAME, domain: STAGING_HOST },
+        { name: ACCESS_COOKIE_NAME, domain: `.${STAGING_HOST}` },
+        { name: ACCESS_COOKIE_NAME, domain: ".cafemood.app" },
+      ]);
+    });
+
+    it("purges, stamps, and proves the cookie by navigation when the jar is gated", async () => {
+      const { page, jar, calls, navigations } = fakePage(
+        [
+          { name: ACCESS_COOKIE_NAME, domain: ".cafemood.app", value: "stale-parent-domain" },
+          { name: ACCESS_COOKIE_NAME, domain: STAGING_HOST, value: "stale-api", path: "/api" },
+          { name: ACCESS_COOKIE_NAME, domain: `.${STAGING_HOST}`, value: "stale-dotted-host" },
+          { name: "theme", domain: STAGING_HOST, value: "dark" },
+        ],
+        { gated: true, landing: STAGING_URL },
+      );
+      const fetchImpl = (async () => fakeResponse(200, [`${ACCESS_COOKIE_NAME}=fresh-token; Path=/`])) as typeof fetch;
+
+      await expect(ensureSingleAccessCookie(page, { stagingUrl: STAGING_URL, pair: PAIR, fetchImpl })).resolves.toEqual({
+        purgedDomains: [STAGING_HOST, `.${STAGING_HOST}`, ".cafemood.app"],
+        accessLoginOrigin: null,
+        verification: "navigation",
+      });
+
+      expect(jar.filter((cookie) => cookie.name === ACCESS_COOKIE_NAME)).toEqual([
+        { name: ACCESS_COOKIE_NAME, value: "fresh-token", domain: STAGING_HOST, path: "/" },
+      ]);
+      expect(jar.find((cookie) => cookie.name === "theme")).toEqual({
+        name: "theme",
+        value: "dark",
+        domain: STAGING_HOST,
+        path: "/",
+      });
+      expect(navigations).toEqual([`https://${STAGING_HOST}${AGENT_QA_VERIFY_PATH}`]);
+      expect(calls.filter((call) => call.method === "Network.setCookie")).toHaveLength(1);
+    });
+
+    it("stops when the proving navigation lands on the Access login page", async () => {
+      const { page } = fakePage([], {
+        gated: true,
+        landing: `https://${STAGING_HOST}/cdn-cgi/access/login/${STAGING_HOST}?redirect_url=%2Fapi%2Fhealth`,
+      });
+      const fetchImpl = (async () => fakeResponse(200, [`${ACCESS_COOKIE_NAME}=fresh-token; Path=/`])) as typeof fetch;
+
+      const error = await ensureSingleAccessCookie(page, { stagingUrl: STAGING_URL, pair: PAIR, fetchImpl }).then(
+        () => null,
+        (reason: Error) => reason,
+      );
+
+      expect(error?.message).toContain("env-failure:access-cookie-shadowed");
+      expect(error?.message).toContain(`/cdn-cgi/access/login/${STAGING_HOST}`);
+      // The login URL's query is dropped from the report.
+      expect(error?.message).not.toContain("redirect_url");
+    });
+
+    it("stops when the probe answers HTML at the health path", async () => {
+      const { page } = fakePage([], { gated: true, landing: STAGING_URL, contentType: "text/html" });
+      const fetchImpl = (async () => fakeResponse(200, [`${ACCESS_COOKIE_NAME}=fresh-token; Path=/`])) as typeof fetch;
+
+      await expect(ensureSingleAccessCookie(page, { stagingUrl: STAGING_URL, pair: PAIR, fetchImpl })).rejects.toThrow(
+        /answered content type "text\/html" instead of application\/json/,
+      );
+    });
+
+    it("propagates a jar error that is not the capability gate without stamping", async () => {
+      const { page, calls } = fakePage([], { error: "socket hang up" });
+      const fetchImpl = (async () => fakeResponse(200, [`${ACCESS_COOKIE_NAME}=fresh-token; Path=/`])) as typeof fetch;
+
+      await expect(ensureSingleAccessCookie(page, { stagingUrl: STAGING_URL, pair: PAIR, fetchImpl })).rejects.toThrow(
+        /socket hang up/,
+      );
+      expect(calls.some((call) => call.method === "Network.setCookie")).toBe(false);
+    });
+
+    it("rejects an off-origin URL before any purge or navigation", async () => {
+      const { page, calls, navigations } = fakePage([], { gated: true });
+      const fetchImpl = (async () => fakeResponse(200)) as typeof fetch;
+
+      await expect(
+        ensureSingleAccessCookie(page, { stagingUrl: `https://${STAGING_HOST}:8443/`, pair: PAIR, fetchImpl }),
+      ).rejects.toThrow(/refused origin/);
+      expect(calls).toEqual([]);
+      expect(navigations).toEqual([]);
     });
   });
 });

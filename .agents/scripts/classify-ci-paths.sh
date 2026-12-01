@@ -157,6 +157,11 @@ else
       auth-service/*)
         integration=true
         ;;
+      # Standalone Go API service (Epic #827): its own Go module, quality gates,
+      # and Postgres/PostGIS-backed API surface.
+      api-service/*)
+        integration=true
+        ;;
       poi-service/*)
         poi_service=true
         ;;

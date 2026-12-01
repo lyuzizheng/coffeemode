@@ -1,0 +1,29 @@
+# syntax=docker/dockerfile:1.7
+# Stage 1: Build
+FROM golang:1.25-alpine AS builder
+
+WORKDIR /app
+
+RUN apk add --no-cache git ca-certificates
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -trimpath -o coffeemode-api .
+
+# Stage 2: Run
+FROM alpine:3.23 AS runner
+
+WORKDIR /app
+
+RUN apk add --no-cache ca-certificates tzdata
+
+COPY --from=builder /app/coffeemode-api .
+COPY --from=builder /app/db/migrations ./db/migrations
+
+RUN chmod +x coffeemode-api
+
+EXPOSE 8080
+
+CMD ["./coffeemode-api"]

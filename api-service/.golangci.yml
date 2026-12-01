@@ -1,0 +1,136 @@
+# golangci-lint v2 configuration for CoffeeMode Go API Service
+
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  settings:
+    revive:
+      rules:
+        - name: context-keys-type
+        - name: unused-parameter
+
+    gocyclo:
+      min-complexity: 15
+
+    lll:
+      line-length: 120
+
+    funlen:
+      lines: 80
+      statements: 50
+
+    gocognit:
+      min-complexity: 20
+
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+
+    staticcheck:
+      checks: ["all", "-ST1000", "-ST1020", "-ST1021", "-ST1022"]
+
+    dupl:
+      threshold: 100
+
+    forbidigo:
+      forbid:
+        - pattern: '^hlog\.'
+          msg: "Use coffeemode-api/common/logger instead of hlog"
+
+  enable:
+    - govet
+    - errcheck
+    - staticcheck
+    - unused
+    - revive
+    - gocyclo
+    - funlen
+    - gocognit
+    - dupl
+    - gosec
+    - bodyclose
+    - ineffassign
+    - prealloc
+    - nilnil
+    - nilerr
+    - gochecknoinits
+    - gochecknoglobals
+    - err113
+    - forbidigo
+    - importas
+
+  exclusions:
+    paths:
+      - "^mock/"
+      - "^dal/model/"
+      - ".*\\.pb\\.go$"
+      - ".*\\.gen\\.go$"
+      - ".*_test\\.go$"
+    rules:
+      - path: (main\.go|init\.go)
+        linters:
+          - gochecknoinits
+          - gochecknoglobals
+
+      - path: (service|integration|dal|db)/.*
+        linters:
+          - gochecknoglobals
+
+      - path: common/(enums|errs|logger|metrics|cache)/.*
+        linters:
+          - gochecknoglobals
+
+      - path: config/.*
+        linters:
+          - gochecknoglobals
+
+      - path: handler/.*
+        linters:
+          - gochecknoglobals
+
+      - path: middleware/.*
+        linters:
+          - gochecknoglobals
+
+      - path: util/.*
+        linters:
+          - gochecknoglobals
+
+      - path: (common/logger/.*|main\.go)
+        linters:
+          - forbidigo
+
+      - path: config/product\.go
+        linters:
+          - funlen
+          - err113
+
+      - path: util/json\.go
+        linters:
+          - err113
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+  settings:
+    goimports:
+      local-prefixes:
+        - coffeemode-api
+
+  exclusions:
+    paths:
+      - "^mock/"
+      - "^dal/model/"
+      - ".*\\.pb\\.go$"
+      - ".*\\.gen\\.go$"
+      - ".*_test\\.go$"
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

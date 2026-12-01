@@ -1,0 +1,32 @@
+# CoffeeMode Go API Service — Example Configuration
+# Copy to config.yml for local development, or pass equivalent UPPER_SNAKE_CASE env vars.
+
+environment: development
+app_version: development
+
+server_port: ":8080"
+site_url: "http://localhost:3000"
+
+database_url: "postgres://coffeemode:coffeemode@localhost:5432/coffeemode?sslmode=disable"
+migrator_database_url: ""
+run_migrations_on_boot: false
+
+auth_service_url: "http://localhost:3001"
+auth_internal_token: ""
+
+poi_service_url: "http://localhost:8787"
+poi_service_token: ""
+image_service_url: "http://localhost:8788"
+image_service_token: ""
+
+cache_enabled: true
+cache_backend: memory
+cache_default_ttl_seconds: 300
+
+# Optional explicit overrides for web/config/*.yaml
+app_config_path: ""
+rate_limits_config_path: ""
+
+# Comma-separated extra access-log skip paths (/ping, /metrics, /api/health are built-in)
+access_log_skip_paths: ""
+cors_allowed_origins: ""

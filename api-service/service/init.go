@@ -9,7 +9,10 @@ import (
 	dalcheckins "coffeemode-api/dal/checkins"
 	dalimages "coffeemode-api/dal/images"
 	"coffeemode-api/dal/model"
+	dalnav "coffeemode-api/dal/navigations"
 	"coffeemode-api/dal/postgres"
+	dalprofile "coffeemode-api/dal/profile"
+	dalsearch "coffeemode-api/dal/search"
 	dalstats "coffeemode-api/dal/stats"
 	dalsystem "coffeemode-api/dal/system"
 	"coffeemode-api/integration/imageservice"
@@ -20,7 +23,11 @@ import (
 	servicecafes "coffeemode-api/service/cafes"
 	servicecheckins "coffeemode-api/service/checkins"
 	serviceimages "coffeemode-api/service/images"
+	servicenav "coffeemode-api/service/navigations"
+	serviceonboarding "coffeemode-api/service/onboarding"
 	serviceplaces "coffeemode-api/service/places"
+	serviceprofile "coffeemode-api/service/profile"
+	servicesearch "coffeemode-api/service/search"
 	servicestats "coffeemode-api/service/stats"
 	servicesystem "coffeemode-api/service/system"
 )
@@ -66,4 +73,19 @@ func Init() {
 		servicestats.GetService(),
 		serviceimages.GetService(),
 	)
+
+	navRepo := dalnav.NewRepository(queries)
+	servicenav.Init(navRepo)
+
+	profileRepo := dalprofile.NewRepository(pool, queries)
+	serviceprofile.Init(
+		profileRepo,
+		servicestats.GetService(),
+		serviceimages.GetService(),
+	)
+
+	serviceonboarding.Init(serviceprofile.GetService())
+
+	searchRepo := dalsearch.NewRepository(pool, queries)
+	servicesearch.Init(searchRepo, poiservice.GetClient())
 }

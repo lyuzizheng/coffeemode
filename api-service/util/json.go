@@ -40,6 +40,15 @@ func MarshalToBytes(v any) ([]byte, error) {
 	return data, nil
 }
 
+// MarshalIndent marshals v to indented JSON bytes using sonic.
+func MarshalIndent(v any, prefix, indent string) ([]byte, error) {
+	data, err := sonic.MarshalIndent(v, prefix, indent)
+	if err != nil {
+		return nil, wrapJSONError(ErrJSONMarshal, fmt.Errorf("marshaling indented JSON: %w", err))
+	}
+	return data, nil
+}
+
 // Unmarshal decodes JSON bytes into target using sonic. Empty input is a no-op.
 func Unmarshal(raw []byte, target any) error {
 	if len(raw) == 0 {

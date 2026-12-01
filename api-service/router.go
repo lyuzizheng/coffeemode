@@ -10,7 +10,11 @@ import (
 	handlercafes "coffeemode-api/handler/cafes"
 	handlercheckins "coffeemode-api/handler/checkins"
 	handlerimages "coffeemode-api/handler/images"
+	handlernav "coffeemode-api/handler/navigations"
+	handleronboarding "coffeemode-api/handler/onboarding"
 	handlerplaces "coffeemode-api/handler/places"
+	handlerprofile "coffeemode-api/handler/profile"
+	handlersearch "coffeemode-api/handler/search"
 	handlersystem "coffeemode-api/handler/system"
 	"coffeemode-api/middleware"
 )
@@ -25,6 +29,10 @@ func registerRoutes(r *server.Hertz) {
 	registerImagesRoutes(api)
 	registerCafesRoutes(api)
 	registerCheckInsRoutes(api)
+	registerSearchRoutes(api)
+	registerNavigationsRoutes(api)
+	registerProfileRoutes(api)
+	registerOnboardingRoutes(api)
 }
 
 func registerSystemRoutes(api *route.RouterGroup) {
@@ -214,5 +222,111 @@ func registerCheckInsRoutes(api *route.RouterGroup) {
 		middleware.BetaGateMiddleware(),
 		middleware.RateLimitMiddleware("cafes-write"),
 		handlercore.WrapCustomHandler(handlercheckins.ToggleLike),
+	)
+}
+
+func registerSearchRoutes(api *route.RouterGroup) {
+	api.GET(
+		"/search",
+		middleware.OptionalAuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("search", middleware.WithIPOnly()),
+		handlersearch.Search,
+	)
+}
+
+func registerNavigationsRoutes(api *route.RouterGroup) {
+	navs := api.Group("/navigations")
+	navs.POST(
+		"",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-write"),
+		handlercore.WrapCreatedHandler(handlernav.Record),
+	)
+	// Static /prompt must be registered before /:id so Hertz does not match "prompt" as :id.
+	navs.GET(
+		"/prompt",
+		middleware.OptionalAuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-read"),
+		handlercore.WrapCustomHandler(handlernav.NextPrompt),
+	)
+	navs.POST(
+		"/:id/resolve",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("cafes-write"),
+		handlercore.WrapCustomHandler(handlernav.Resolve),
+	)
+}
+
+func registerProfileRoutes(api *route.RouterGroup) {
+	prof := api.Group("/profile")
+	prof.GET(
+		"",
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("profile-read"),
+		handlercore.WrapCustomHandler(handlerprofile.Get),
+	)
+	prof.PATCH(
+		"",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("profile-write"),
+		handlercore.WrapCustomHandler(handlerprofile.Update),
+	)
+	prof.DELETE(
+		"",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("profile-write"),
+		handlercore.WrapCustomHandler(handlerprofile.Delete),
+	)
+	prof.GET(
+		"/cafes",
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("profile-read"),
+		handlercore.WrapCustomHandler(handlerprofile.ListCafes),
+	)
+	prof.GET(
+		"/checkins",
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("profile-read"),
+		handlercore.WrapCustomHandler(handlerprofile.ListCheckIns),
+	)
+	prof.GET(
+		"/export",
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("profile-export"),
+		handlerprofile.Export,
+	)
+	prof.PATCH(
+		"/identity",
+		middleware.OriginMiddleware(),
+		middleware.AuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("identity-write"),
+		handlercore.WrapCustomHandler(handlerprofile.UpdateIdentity),
+	)
+}
+
+func registerOnboardingRoutes(api *route.RouterGroup) {
+	onboarding := api.Group("/onboarding")
+	onboarding.POST(
+		"/locate",
+		middleware.OriginMiddleware(),
+		middleware.OptionalAuthMiddleware(),
+		middleware.BetaGateMiddleware(),
+		middleware.RateLimitMiddleware("onboarding"),
+		handlercore.WrapCustomHandler(handleronboarding.Locate),
 	)
 }

@@ -20,32 +20,54 @@ type Querier interface {
 	ConsumeUploadIntents(ctx context.Context, arg ConsumeUploadIntentsParams) ([]pgtype.UUID, error)
 	CountLiveCheckInsByCafe(ctx context.Context, cafeID pgtype.UUID) (int32, error)
 	CountOtherUsersLiveCheckins(ctx context.Context, arg CountOtherUsersLiveCheckinsParams) (int32, error)
+	DeferNavigationStack(ctx context.Context, arg DeferNavigationStackParams) (int64, error)
+	DeleteAuthUser(ctx context.Context, userID pgtype.UUID) error
 	DeleteSessionByID(ctx context.Context, id pgtype.UUID) error
 	DeleteSessionByToken(ctx context.Context, token string) error
+	DeleteUserCheckInLikes(ctx context.Context, userID pgtype.UUID) error
+	DeleteUserImageUploadIntents(ctx context.Context, userID pgtype.UUID) error
+	DeleteUserNavigations(ctx context.Context, userID pgtype.UUID) error
+	DeleteUserProfile(ctx context.Context, userID pgtype.UUID) error
 	FindCafeByExternalID(ctx context.Context, arg FindCafeByExternalIDParams) (pgtype.UUID, error)
 	FindSessionByToken(ctx context.Context, token string) (FindSessionByTokenRow, error)
 	GetCafeVisibilityRow(ctx context.Context, id pgtype.UUID) (GetCafeVisibilityRowRow, error)
+	GetCafesDataVersion(ctx context.Context) (string, error)
 	GetCheckInCafeID(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
 	GetCheckInLikesCount(ctx context.Context, id pgtype.UUID) (int32, error)
 	GetLastCheckInForCafe(ctx context.Context, arg GetLastCheckInForCafeParams) (GetLastCheckInForCafeRow, error)
+	GetNavigationOutcome(ctx context.Context, arg GetNavigationOutcomeParams) (pgtype.Text, error)
+	GetProfileByID(ctx context.Context, arg GetProfileByIDParams) (GetProfileByIDRow, error)
+	GetProfileIdentity(ctx context.Context, id pgtype.UUID) (GetProfileIdentityRow, error)
+	GetUserStats(ctx context.Context, userID pgtype.UUID) (GetUserStatsRow, error)
 	InsertFirstCheckin(ctx context.Context, arg InsertFirstCheckinParams) (pgtype.UUID, error)
 	InsertRegularCheckIn(ctx context.Context, arg InsertRegularCheckInParams) (pgtype.UUID, error)
 	IsBetaEmailAllowed(ctx context.Context, lower string) (bool, error)
+	IsPublicHandleTaken(ctx context.Context, publicHandle string) (pgtype.UUID, error)
+	IsPublicHandleTakenByOther(ctx context.Context, arg IsPublicHandleTakenByOtherParams) (pgtype.UUID, error)
 	ListActiveRuntimeConfig(ctx context.Context, keys []string) ([]RuntimeConfig, error)
 	ListCafeSitemapEntries(ctx context.Context) ([]ListCafeSitemapEntriesRow, error)
+	ListExportCafesCreated(ctx context.Context, userID pgtype.UUID) ([]ListExportCafesCreatedRow, error)
+	ListExportCheckInLikes(ctx context.Context, userID pgtype.UUID) ([]ListExportCheckInLikesRow, error)
+	ListExportCheckIns(ctx context.Context, userID pgtype.UUID) ([]ListExportCheckInsRow, error)
+	ListExportImageUploadIntents(ctx context.Context, userID pgtype.UUID) ([]ListExportImageUploadIntentsRow, error)
+	ListExportNavigations(ctx context.Context, userID pgtype.UUID) ([]ListExportNavigationsRow, error)
 	ListLiveCafeIDs(ctx context.Context) ([]pgtype.UUID, error)
 	ListLiveCheckInsByCafeAndUserForStats(ctx context.Context, arg ListLiveCheckInsByCafeAndUserForStatsParams) ([]ListLiveCheckInsByCafeAndUserForStatsRow, error)
 	ListLiveCheckInsByCafeForStats(ctx context.Context, cafeID pgtype.UUID) ([]ListLiveCheckInsByCafeForStatsRow, error)
+	LockAccountScope(ctx context.Context, userID pgtype.UUID) ([]LockAccountScopeRow, error)
 	LockCafeForDelete(ctx context.Context, id pgtype.UUID) (LockCafeForDeleteRow, error)
 	LockCafeForUpdate(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
 	LockCafeWorkStatsForUpdate(ctx context.Context, id pgtype.UUID) ([]byte, error)
 	LockCallerLiveCheckins(ctx context.Context, arg LockCallerLiveCheckinsParams) ([]LockCallerLiveCheckinsRow, error)
 	LockCheckInForUpdate(ctx context.Context, id pgtype.UUID) (LockCheckInForUpdateRow, error)
+	NextNavigationPrompt(ctx context.Context, arg NextNavigationPromptParams) (NextNavigationPromptRow, error)
 	Ping(ctx context.Context) (int32, error)
 	PurgeCafeGalleryBySourceIDs(ctx context.Context, arg PurgeCafeGalleryBySourceIDsParams) error
+	RecordNavigation(ctx context.Context, arg RecordNavigationParams) (RecordNavigationRow, error)
 	RecordUploadIntent(ctx context.Context, arg RecordUploadIntentParams) error
 	RefreshSessionExpiry(ctx context.Context, arg RefreshSessionExpiryParams) (int64, error)
 	RemoveGalleryPhotos(ctx context.Context, arg RemoveGalleryPhotosParams) error
+	ResolveNavigationStack(ctx context.Context, arg ResolveNavigationStackParams) (int64, error)
 	SelectIdempotentCheckIn(ctx context.Context, arg SelectIdempotentCheckInParams) (pgtype.UUID, error)
 	SelectLivePhotoReferences(ctx context.Context, dollar_1 []string) ([]string, error)
 	SelectPhotoReferences(ctx context.Context, dollar_1 []string) ([]string, error)
@@ -53,9 +75,12 @@ type Querier interface {
 	SetCheckinPhotos(ctx context.Context, arg SetCheckinPhotosParams) error
 	SoftDeleteCallerCheckins(ctx context.Context, arg SoftDeleteCallerCheckinsParams) error
 	SoftDeleteCheckIn(ctx context.Context, id pgtype.UUID) error
+	TombstoneUserCheckIns(ctx context.Context, userID pgtype.UUID) ([][]byte, error)
 	TransferCafeOwnership(ctx context.Context, arg TransferCafeOwnershipParams) error
+	TransferUserCafesToService(ctx context.Context, arg TransferUserCafesToServiceParams) (int64, error)
 	UpdateCafeVisibility(ctx context.Context, arg UpdateCafeVisibilityParams) error
 	UpdateCafeWorkStats(ctx context.Context, arg UpdateCafeWorkStatsParams) error
+	UpdateProfileIdentity(ctx context.Context, arg UpdateProfileIdentityParams) (UpdateProfileIdentityRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

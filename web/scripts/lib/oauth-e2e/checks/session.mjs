@@ -9,7 +9,12 @@
  */
 import { assert, shot } from "../../gate-assert.mjs";
 import { SESSION_COOKIE, sessionCookie, signedInContext, viewerCookie } from "../browser.mjs";
-import { plantPersistedCache, waitForForeignCacheDropped } from "../idb.mjs";
+import {
+  clearPersisterDeletes,
+  plantPersistedCache,
+  waitForForeignCacheDropped,
+  waitForPersisterDelete,
+} from "../idb.mjs";
 import { assertViewer, expectSignedIn, scalar } from "../records.mjs";
 
 /** Poll until `read()` reports the condition, or fail. */
@@ -156,11 +161,28 @@ export async function switchCheck({ base, db, browser, slug, identities }) {
 
     // Each browser context has isolated storage, so the previous account's
     // cache must be PLANTED in this context: that is the only way the
-    // foreign-owner drop in `lib/query/persister.ts` can be exercised.
-    const plantedOwner = await plantPersistedCache(next.page, firstUserId);
-    assert(plantedOwner === firstUserId, "the foreign cache fixture was not written");
+    // foreign-owner drop in `lib/query/persister.ts` can be exercised. The
+    // fixture is a real `PersistedClient` — TanStack deletes an invalid one on
+    // restore, which would make the guard's absence invisible.
+    const planted = await plantPersistedCache(next.page, firstUserId);
+    assert(planted?.owner === firstUserId, "the foreign cache fixture was not written");
+    assert(
+      planted.client?.buster === "v1" && typeof planted.client?.timestamp === "number",
+      "the foreign cache fixture is not a valid PersistedClient",
+    );
 
+    await clearPersisterDeletes(next.page);
     await next.page.goto(`${base}/`, { waitUntil: "domcontentloaded" });
+
+    // The guard's own delete is the proof. Hydrating a valid payload leaves no
+    // delete behind, and a later persist can still replace the entry, so "the
+    // entry is gone" alone cannot attribute the outcome.
+    const deletes = await waitForPersisterDelete(next.page);
+    assert(
+      deletes.length > 0,
+      "the owner guard did not delete the foreign persisted client — expected IDBObjectStore.delete(coffeemode-persisted-client) during restore",
+    );
+
     const after = await waitForForeignCacheDropped(next.page, firstUserId);
     assert(
       !after || after.owner === rows.user.id,

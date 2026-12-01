@@ -3,11 +3,11 @@
  * Mutation proof for the browser-level OAuth suite (BRAWUKA-1117).
  *
  * A regression suite that has never been seen to fail is an assumption. This
- * runner reintroduces each of the four defects the suite exists for, rebuilds
- * the production bundle (the CSP policy, the server action and the route are
- * all baked into it), runs only the check that owns the defect, and requires
- * that check to fail. Every mutation is reverted in a `finally`, and the tree
- * is rebuilt clean at the end.
+ * runner reintroduces each of the five defects the suite exists for, rebuilds
+ * the production bundle (the CSP policy, the server action, the route and the
+ * persister are all baked into it), runs only the check that owns the defect,
+ * and requires that check to fail. Every mutation is reverted in a `finally`,
+ * and the tree is rebuilt clean at the end.
  *
  *   npm run test:e2e:auth:mutations
  *
@@ -20,6 +20,8 @@
  *      (BRAWUKA-1055 P1-3)                 → `signout` must fail
  *   4. admission always says allowed, so a revoked row is not re-read
  *      (BRAWUKA-972)                       → `revoke` must fail
+ *   5. the persister drops the owner comparison, so account B hydrates
+ *      account A's cache (BRAWUKA-573)      → `switch` must fail
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -99,6 +101,14 @@ const MUTATIONS = [
     to: "const allowed = true;\n  void isBetaEmailAllowed;",
     check: "revoke",
     reason: "a revoked address is not re-read on the next request (BRAWUKA-972)",
+  },
+  {
+    name: "switch-owner-guard-removed",
+    file: "lib/query/persister.ts",
+    from: "      stored.owner !== getViewerIdFromCookies() ||\n",
+    to: "",
+    check: "switch",
+    reason: "the persister hydrates a foreign owner's cache on a shared device (BRAWUKA-573 / BRAWUKA-1117 P1-3)",
   },
 ];
 

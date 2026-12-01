@@ -21,6 +21,9 @@ export const PERSISTER = Object.freeze({
   key: "coffeemode-persisted-client",
 });
 
+/** Session-storage key for the deletes recorded by the init script below. */
+export const PERSISTER_DELETES_KEY = "cm_e2e_persister_deletes";
+
 /** Unique loopback client address per context (see `newOAuthContext`). */
 let clientIpCounter = 0;
 
@@ -55,6 +58,29 @@ export async function newOAuthContext(browser, options = {}) {
   );
   await context.route("**/tiles.openfreemap.org/**", (route) =>
     route.fulfill({ status: 200, body: "" }),
+  );
+  // Record the persister's own delete of the cached client. The account-switch
+  // check must see the owner guard act: a valid fixture that is hydrated (guard
+  // removed) is later overwritten by the next persist, so "the entry is gone"
+  // alone cannot attribute the outcome. sessionStorage survives the navigation
+  // that mounts the app, unlike a window array.
+  await context.addInitScript(
+    ({ storeName, key, recordKey }) => {
+      const originalDelete = IDBObjectStore.prototype.delete;
+      IDBObjectStore.prototype.delete = function (query) {
+        try {
+          if (this.name === storeName && query === key) {
+            const recorded = JSON.parse(sessionStorage.getItem(recordKey) ?? "[]");
+            recorded.push(Date.now());
+            sessionStorage.setItem(recordKey, JSON.stringify(recorded));
+          }
+        } catch {
+          // Opaque origins have no storage; nothing to record.
+        }
+        return originalDelete.call(this, query);
+      };
+    },
+    { storeName: PERSISTER.storeName, key: PERSISTER.key, recordKey: PERSISTER_DELETES_KEY },
   );
   return context;
 }

@@ -25,7 +25,15 @@ export async function revokeCheck({ base, db, browser, slug, identity }) {
     await revokeAllowlistRow(db, identity.email);
 
     await page.goto(`${base}/`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("heading", { name: /isn.t invited yet/i }).waitFor({ timeout: 20000 });
+    const refusal = page.getByRole("heading", { name: /isn.t invited yet/i });
+    const refused = await refusal
+      .waitFor({ timeout: 20000 })
+      .then(() => true)
+      .catch(() => false);
+    assert(
+      refused,
+      "the revoked address was still admitted on the next page request — expected the \"isn't invited yet\" refusal",
+    );
     assert(
       (await page.locator("aside, canvas.maplibregl-canvas").count()) === 0,
       "the revoked account still reached the product shell",

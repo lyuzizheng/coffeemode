@@ -15,16 +15,23 @@
  * boundaries: the browser's navigation to the consent page and the auth
  * service's server-side token exchange.
  *
- * Checks (each can be selected with `AUTH_E2E_ONLY`):
- *   start     submit the form → provider URL, PKCE, state cookie, no CSP block
- *   complete  callback → auth_user / auth_account / auth_session / profile,
- *             session cookie, signed-in UI
- *   signout   __Secure- cookie cleared with Secure, session row gone, next
- *             request anonymous
- *   switch    a second account gets a new viewer cache key; the first
- *             account's persisted cache is never hydrated
- *   revoke    revoking the allowlist row refuses the very next request
- *   operator  beta-allowlist.mjs remove deletes the live sessions
+ * Checks (each can be selected with `AUTH_E2E_ONLY`; `complete` also runs
+ * `start`, which supplies its `state`):
+ *   start             submit the form → provider URL, PKCE, state cookie, no
+ *                     CSP block
+ *   complete          callback → auth_user / auth_account / auth_session /
+ *                     profile, session cookie, signed-in UI
+ *   start-http-proto  the staging hop: the POST carries `x-forwarded-proto:
+ *                     http` while the browser is on https; `redirect_uri` still
+ *                     comes from the validated Origin
+ *   signout           every `__Secure-` deletion in the sign-out action
+ *                     response carries Secure, the session row is gone, the
+ *                     next request is anonymous
+ *   switch            a second account gets a new viewer cache key, and the
+ *                     owner guard deletes the first account's persisted client
+ *                     before it can hydrate
+ *   revoke            revoking the allowlist row refuses the very next request
+ *   operator          beta-allowlist.mjs remove deletes the live sessions
  *
  * Usage:
  *   npm run test:e2e:auth

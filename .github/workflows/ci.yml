@@ -351,7 +351,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
-  # Manual proof that the suite fails for each of the four regressions it
+  # Manual proof that the suite fails for each of the five regressions it
   # exists for. Not a PR gate: every mutation rebuilds the production bundle.
   auth-e2e-mutations:
     name: auth-e2e-mutations

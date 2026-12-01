@@ -172,15 +172,16 @@ Checks, each selectable with `AUTH_E2E_ONLY`:
 | `complete` | the callback writes `auth_user`, `auth_account`, `auth_session` and the profile row, stores the session cookie and renders the signed-in surface |
 | `start-http-proto` | the staging origin condition: the POST carries `X-Forwarded-Proto: http` while the visitor is on `https` (ADR-0009), and `redirect_uri` still comes from the validated `Origin` header (the BRAWUKA-1113 class) |
 | `signout` | every `__Secure-` session-cookie deletion written by the sign-out server-action response itself carries `Secure`, the session row is deleted, and the next request is anonymous — with the auth service up and down. The follow-up navigation is not sampled: its proxy deletion would mask a missing attribute on the action |
-| `switch` | a second account gets a new `cm_viewer` cache key, and a cache entry planted in its context with the first account's owner id is dropped rather than hydrated |
+| `switch` | a second account gets a new `cm_viewer` cache key, and a valid `PersistedClient` planted in its context under the first account's owner id is deleted by the owner guard (`IDBObjectStore.delete` observed) before it can hydrate |
 | `revoke` | revoking the allowlist row refuses the very next page request and API call (no cached "allowed") |
 | `operator` | `beta-allowlist.mjs remove` deletes the live `auth_session` rows |
 
-`npm run test:e2e:auth:mutations` reintroduces the four defects the suite
+`npm run test:e2e:auth:mutations` reintroduces the five defects the suite
 exists for — dropped state cookie, `form-action 'self'`, a sign-out deletion
-without `Secure`, and an admission decision that ignores a revoked row — and
-fails unless the owning check fails. It rebuilds the bundle per mutation, so it
-runs on `workflow_dispatch` (`auth-e2e-mutations`) rather than on every PR.
+without `Secure`, an admission decision that ignores a revoked row, and an
+owner guard that hydrates a foreign account's cache — and fails unless the
+owning check fails. It rebuilds the bundle per mutation, so it runs on
+`workflow_dispatch` (`auth-e2e-mutations`) rather than on every PR.
 
 `npm run test:smoke:auth:staging` runs the `start` checks against a deployed
 origin and stops at the consent page; the local suite owns the callback. Staging

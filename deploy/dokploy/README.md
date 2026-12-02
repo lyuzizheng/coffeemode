@@ -23,14 +23,67 @@ The running web services (`coffeemode-web-staging` / `coffeemode-web-prod`) are 
 
 `APP_ENV` is a required build argument of the image:
 
-| Application | Build argument |
+| Application | Build arguments |
 | --- | --- |
-| `coffeemode-web-staging` | `APP_ENV=staging` |
-| `coffeemode-web-prod` | `APP_ENV=production` |
+| `coffeemode-web-staging` | `APP_ENV=staging`, `API_SERVICE_URL=http://api-staging:8080` |
+| `coffeemode-web-prod` | `APP_ENV=production`, `API_SERVICE_URL=http://api-prod:8080` at cutover |
 
 `web/Dockerfile` fails the build when it is missing or any other value, because the value cannot be recovered later: `next.config.ts` serializes the CSP at build time from `APP_ENV`, and the Cloudflare zone injects the Web Analytics beacon into every hostname, so an unset value bakes a policy that blocks that beacon on every page load. `resolveR2PublicHost` reads the same variable and falls back to the production CDN without it. The runtime `env_file` / application environment does **not** supply build arguments; setting `APP_ENV` there only fixes the runtime heartbeat, never the CSP.
 
+`API_SERVICE_URL` is also a required build argument (BRAWUKA-1122, ADR-0012). `next.config.ts` evaluates `rewrites()` during `next build`, so the api-service destination is baked into `routes-manifest.json`; the same variable in the runtime environment only serves SSR fetches (`web/lib/api-client.ts`). An image built without it answers every product `/api/*` with 404 even when the container env sets it — the exact outage that took staging down on 2026-12-03. `web/Dockerfile` now fails closed when the argument is absent. Set both copies on the web Dokploy application.
+
 Adding a build argument to the image requires the matching `ARG` in `web/Dockerfile` and a Dokploy application setting. The staging and production compose files declare `APP_ENV` as a build arg too, for the manual `docker compose up` path only.
+
+## Standalone API Container (BRAWUKA-1122, ADR-0012)
+
+The Go product API is not part of the web image. `api-staging` runs as its own
+single-service Dokploy Compose project, separate from the web application:
+
+| Environment | Dokploy Compose project | Compose file |
+| --- | --- | --- |
+| staging | `coffeemode-api-staging` | `docker-compose.api.staging.yml` |
+| production | `coffeemode-api-prod` (at the prod cutover) | not yet written |
+
+The file declares only `api-staging` on the external `dokploy-network`, with
+the network alias `api-staging`. **The cutover is internal-only**: there is no
+Traefik router and no published port. `/api/*` reaches the container through
+the web application's same-origin rewrite (`web/next.config.ts`), so the web
+Dokploy application needs `API_SERVICE_URL=http://api-staging:8080` in both its
+build arguments and its runtime environment (see above). `/api/auth/*` stays on
+the web container's auth passthrough, and `/api/health` answers from the Go
+service.
+
+Set these keys in the **API Compose project environment** (the Dokploy Compose
+service's Environment tab, or a `--env-file` for a manual run):
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `DATABASE_URL` | yes | the staging app database (PostGIS 16) |
+| `POI_SERVICE_URL` / `POI_SERVICE_TOKEN` | yes | poi-service staging Worker origin and bearer token |
+| `IMAGE_SERVICE_URL` / `IMAGE_SERVICE_TOKEN` | yes | image-service staging Worker origin and bearer token |
+| `TURNSTILE_SECRET_KEY` | yes | Turnstile secret for `POST /api/places/resolve` |
+| `API_IMAGE` | no | pin a locally built tag; defaults to `coffeemode-api-staging:latest` |
+| `RUN_MIGRATIONS_ON_BOOT` | no | leave `false` on staging until the ledger is converted (below) |
+
+**Migration ledger (follow-up):** the staging `schema_migrations` table was
+written by the retired `web/scripts/migrate.mjs` runner as `(name, applied_at)`
+and already carries all 35 migrations through `0035_better_auth.sql`.
+`api-service` uses the golang-migrate `(version, dirty)` shape, so
+`RUN_MIGRATIONS_ON_BOOT=true` fails against this database until the ledger is
+converted. The schema is current, so staging runs with it off; convert the
+ledger before the next migration lands.
+
+Manual render of the deployed artifact:
+
+```bash
+cd deploy/dokploy
+DATABASE_URL=<database url> \
+POI_SERVICE_URL=<worker url> POI_SERVICE_TOKEN=<token> \
+IMAGE_SERVICE_URL=<worker url> IMAGE_SERVICE_TOKEN=<token> \
+TURNSTILE_SECRET_KEY=<secret> \
+  docker compose -p coffeemode-api-staging \
+    -f docker-compose.api.staging.yml config
+```
 
 ## Standalone Auth Container (BRAWUKA-1082, ADR-0011)
 

@@ -43,6 +43,19 @@ RUN case "${APP_ENV}" in \
       production|staging) ;; \
       *) echo "FATAL: APP_ENV must be 'production' or 'staging' at build time, got '${APP_ENV:-<unset>}'. Set it as a build arg on the Dokploy application (deploy/dokploy/README.md)." >&2; exit 1 ;; \
     esac
+# ADR-0012 product-API cutover. `next.config.ts` evaluates `rewrites()` during
+# `next build`, so the api-service destination is baked into
+# `routes-manifest.json`. The runtime environment does NOT re-read it: an image
+# built without this argument answers every product `/api/*` with 404 even when
+# `API_SERVICE_URL` is set on the running container (BRAWUKA-1122). Supply it
+# as a Dokploy build argument; the runtime copy only serves SSR fetches
+# (`web/lib/api-client.ts`). Fail closed so the silent-404 image cannot ship.
+ARG API_SERVICE_URL
+ENV API_SERVICE_URL=${API_SERVICE_URL}
+RUN test -n "${API_SERVICE_URL}" || { \
+      echo "FATAL: API_SERVICE_URL must be set at build time (ADR-0012). next.config.ts bakes the /api rewrite during next build; an image built without it answers every product /api/* with 404 (BRAWUKA-1122). Set it as a build arg on the Dokploy application (deploy/dokploy/README.md)." >&2; \
+      exit 1; \
+    }
 RUN npm run build
 
 # ---- runtime -------------------------------------------------------------

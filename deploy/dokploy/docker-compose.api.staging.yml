@@ -1,0 +1,104 @@
+# CafeMood Staging — API-only Dokploy Compose project (BRAWUKA-1122, ADR-0012)
+#
+# Deploy this file as its own Dokploy Compose project
+# (`coffeemode-api-staging`), like `docker-compose.auth.staging.yml`. Do not add
+# it to `docker-compose.staging.yml`: that whole-stack file also declares
+# `web-staging` and `cloudflared-staging`, and deploying it next to the live web
+# Dokploy application would start a second web container and a second tunnel
+# connector.
+#
+# Internal-only: no Traefik router and no published port. The browser reaches
+# `/api/*` through the web application's same-origin rewrite
+# (`web/next.config.ts`, ADR-0012), which proxies every product path to
+# `API_SERVICE_URL=http://api-staging:8080` while `/api/auth/*` stays on the web
+# container's auth passthrough.
+#
+# The web application needs `API_SERVICE_URL` TWICE:
+#   1. Build argument — `next.config.ts` evaluates `rewrites()` during
+#      `next build`, so the destination is baked into `routes-manifest.json`.
+#   2. Runtime environment — SSR / route handlers fetch the API directly
+#      (`web/lib/api-client.ts`).
+# A runtime-only value leaves `/api/*` answering 404 from the image (BRAWUKA-1122).
+#
+# Compose project environment (Dokploy Environment tab, or --env-file):
+#   DATABASE_URL            staging app database (required)
+#   POI_SERVICE_URL         poi-service staging Worker origin (required)
+#   POI_SERVICE_TOKEN       its bearer token (required)
+#   IMAGE_SERVICE_URL       image-service staging Worker origin (required)
+#   IMAGE_SERVICE_TOKEN     its bearer token (required)
+#   TURNSTILE_SECRET_KEY    Cloudflare Turnstile secret (required)
+#   API_IMAGE               optional pinned tag; defaults to the local build
+#
+# Manual render:
+#   DATABASE_URL=<url> POI_SERVICE_URL=<url> POI_SERVICE_TOKEN=<token> \
+#   IMAGE_SERVICE_URL=<url> IMAGE_SERVICE_TOKEN=<token> \
+#   TURNSTILE_SECRET_KEY=<secret> \
+#     docker compose -p coffeemode-api-staging \
+#       -f docker-compose.api.staging.yml config
+services:
+  api-staging:
+    # Built from the same checkout Dokploy clones for this Compose project.
+    # `docker compose up -d` uses an existing local image and builds only when
+    # the tag is missing; the release pipeline can pin API_IMAGE instead.
+    build:
+      context: ../../api-service
+      dockerfile: dockerfile
+    image: ${API_IMAGE:-coffeemode-api-staging:latest}
+    restart: unless-stopped
+    environment:
+      # Hertz listen address (`PORT` is the documented alias of SERVER_PORT).
+      PORT: ":8080"
+      ENVIRONMENT: staging
+      # Public origin for CSRF same-origin validation and URL construction.
+      SITE_URL: https://${STAGING_DOMAIN:-staging.cafemood.app}
+      ALLOWED_HOSTS: ${STAGING_DOMAIN:-staging.cafemood.app}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in the api compose project environment}
+      AUTH_SERVICE_URL: http://auth-staging:3001
+      # Closed beta stays off on staging (BRAWUKA-1043): the nightly QA matrix
+      # needs the open product. The gate's own states are covered by the
+      # integration and `test:e2e:beta` suites.
+      BETA_MODE: "0"
+      # Leave boot migrations OFF until the ledger is converted (see below).
+      RUN_MIGRATIONS_ON_BOOT: "false"
+      POI_SERVICE_URL: ${POI_SERVICE_URL:?POI_SERVICE_URL must be set in the api compose project environment}
+      POI_SERVICE_TOKEN: ${POI_SERVICE_TOKEN:?POI_SERVICE_TOKEN must be set in the api compose project environment}
+      IMAGE_SERVICE_URL: ${IMAGE_SERVICE_URL:?IMAGE_SERVICE_URL must be set in the api compose project environment}
+      IMAGE_SERVICE_TOKEN: ${IMAGE_SERVICE_TOKEN:?IMAGE_SERVICE_TOKEN must be set in the api compose project environment}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:?TURNSTILE_SECRET_KEY must be set in the api compose project environment}
+    networks:
+      dokploy-network:
+        # DNS name the web application's rewrite resolves. Same pattern as the
+        # auth Compose project (`auth-staging`).
+        aliases:
+          - api-staging
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1024M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+
+networks:
+  # External by design: the network the live web Dokploy application and
+  # auth-staging already use. The alias above is the DNS name the rewrite
+  # resolves.
+  dokploy-network:
+    external: true
+
+# Migration ledger note (BRAWUKA-1122)
+# -----------------------------------
+# The staging `schema_migrations` table predates golang-migrate: the retired
+# `web/scripts/migrate.mjs` runner wrote `(name, applied_at)` rows, and it
+# already carries all 35 migrations (through `0035_better_auth.sql`).
+# `api-service` uses the golang-migrate `(version, dirty)` shape, so
+# `RUN_MIGRATIONS_ON_BOOT=true` would fail on this database until the ledger is
+# converted. The schema is current, so staging runs with it off. Convert the
+# ledger in the follow-up issue before the next migration lands.

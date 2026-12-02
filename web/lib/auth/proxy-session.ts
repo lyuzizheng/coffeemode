@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { fetchSessionStatus, type SessionStatusResponse } from "@/lib/api-client";
 import { logError } from "@/lib/observability/server-log";
 import { toSessionUser, type SessionUser } from "./session-user";
 import {
@@ -8,28 +9,27 @@ import {
   sessionCookieNames,
   usesSecureCookies,
 } from "./env";
-import { findLiveSession, refreshSessionIfDue, sessionTokenFromCookieValue } from "./session-store";
 import { trySetVerifiedUserHeader } from "./verified-user";
 
 /**
- * Proxy-side session verification (BRAWUKA-1082).
+ * Proxy-side session verification via `GET ${API_SERVICE_URL}/api/session`.
  *
- * The proxy runs before routing on every page. The opaque
- * `cm_auth.session_token` is verified against `auth_session` with one indexed
- * query, refreshed at most once per day, and the verified identity is handed
- * to the page on `x-verified-user` (BRAWUKA-644). No cookie cache: a revoked
- * row refuses the next request.
+ * The proxy runs before routing on every page. When a session cookie is
+ * present, it delegates verification and rolling refresh to `api-service`,
+ * forwards any `Set-Cookie` headers returned by `api-service`, and hands the
+ * verified identity to the page on `x-verified-user` (BRAWUKA-644).
  *
  * Kept free of `server-only` and `next/headers`; imported by the proxy bundle.
  */
 
 export interface SessionRefreshResult {
   response: NextResponse;
-  /** Tri-state: undefined = not verified (no session cookie); null = verified
-   * anonymous (presented cookie is dead); SessionUser = verified identity. */
+  /** Tri-state: undefined = not verified (no session cookie or upstream error);
+   * null = verified anonymous (presented cookie is dead); SessionUser = verified identity. */
   verifiedUser: SessionUser | null | undefined;
   sessionRefreshed: boolean;
   hasSession: boolean;
+  sessionStatus: SessionStatusResponse | null;
 }
 
 function matchSessionCookie(req: NextRequest): { name: string; value: string } | null {
@@ -58,10 +58,60 @@ export function clearAuthCookies(req: NextRequest, response: NextResponse): void
   }
 }
 
-function withCarriedCookies(req: NextRequest, response: NextResponse): NextResponse {
+function withCarriedHeaders(req: NextRequest, response: NextResponse): NextResponse {
   const next = NextResponse.next({ request: req });
   for (const cookie of response.cookies.getAll()) next.cookies.set(cookie);
+  for (const raw of response.headers.getSetCookie?.() ?? []) {
+    next.headers.append("set-cookie", raw);
+  }
   return next;
+}
+
+function appendUpstreamSetCookies(response: NextResponse, setCookies: string[]): boolean {
+  for (const raw of setCookies) {
+    response.headers.append("set-cookie", raw);
+  }
+  return setCookies.length > 0;
+}
+
+function applyAuthenticatedSession(
+  req: NextRequest,
+  response: NextResponse,
+  status: SessionStatusResponse,
+  verify: boolean,
+  sessionRefreshed: boolean,
+): SessionRefreshResult {
+  const user = status.user!;
+  let next = response;
+  const secure = usesSecureCookies();
+
+  // Cache ownership tag (BRAWUKA-573): non-secret host-only cookie scoping IndexedDB.
+  if (req.cookies.get(VIEWER_COOKIE)?.value !== user.id) {
+    next = withCarriedHeaders(req, next);
+    next.cookies.set(VIEWER_COOKIE, user.id, {
+      path: "/",
+      maxAge: AUTH_SESSION_EXPIRES_IN_SECONDS,
+      httpOnly: false,
+      sameSite: "lax",
+      secure,
+    });
+  }
+
+  const verifiedUser: SessionUser | null | undefined = verify ? toSessionUser(user) : undefined;
+  if (verifiedUser !== undefined) {
+    if (!trySetVerifiedUserHeader(req.headers, verifiedUser)) {
+      logError({ route: "proxy verified-user encode", error: "oversized identity" });
+    }
+    next = withCarriedHeaders(req, next);
+  }
+
+  return {
+    response: next,
+    verifiedUser,
+    sessionRefreshed,
+    hasSession: true,
+    sessionStatus: status,
+  };
 }
 
 export async function refreshSessionAndVerify(
@@ -72,75 +122,50 @@ export async function refreshSessionAndVerify(
   const cookie = matchSessionCookie(req);
   if (!cookie) {
     if (req.cookies.has(VIEWER_COOKIE)) clearCookie(response, VIEWER_COOKIE);
-    return { response, verifiedUser: undefined, sessionRefreshed: false, hasSession: false };
+    return {
+      response,
+      verifiedUser: undefined,
+      sessionRefreshed: false,
+      hasSession: false,
+      sessionStatus: null,
+    };
   }
 
-  let session = null;
+  let res: Awaited<ReturnType<typeof fetchSessionStatus>>;
   try {
-    session = await findLiveSession(sessionTokenFromCookieValue(cookie.value));
+    res = await fetchSessionStatus({ requestHeaders: req.headers });
   } catch (error) {
-    // Database blips must not 500 public pages: keep the cookies, treat the
-    // request as unverified, and let the page's own session read retry.
     logError({ route: "proxy session lookup", request: req, error });
-    return { response, verifiedUser: undefined, sessionRefreshed: false, hasSession: true };
+    return {
+      response,
+      verifiedUser: undefined,
+      sessionRefreshed: false,
+      hasSession: true,
+      sessionStatus: null,
+    };
   }
 
-  if (!session) {
+  if (!res.ok || !res.data) {
+    return {
+      response,
+      verifiedUser: undefined,
+      sessionRefreshed: false,
+      hasSession: true,
+      sessionStatus: null,
+    };
+  }
+
+  const sessionRefreshed = appendUpstreamSetCookies(response, res.setCookies);
+  if (!res.data.user) {
     clearAuthCookies(req, response);
-    return { response, verifiedUser: null, sessionRefreshed: false, hasSession: false };
+    return {
+      response,
+      verifiedUser: null,
+      sessionRefreshed,
+      hasSession: false,
+      sessionStatus: res.data,
+    };
   }
 
-  let next = response;
-  let sessionRefreshed = false;
-  const secure = usesSecureCookies();
-
-  try {
-    const expiresAt = await refreshSessionIfDue(session);
-    if (expiresAt) {
-      next = withCarriedCookies(req, next);
-      next.cookies.set(cookie.name, cookie.value, {
-        path: "/",
-        maxAge: Math.max(60, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
-        httpOnly: true,
-        sameSite: "lax",
-        secure,
-      });
-      sessionRefreshed = true;
-    }
-  } catch (error) {
-    logError({ route: "proxy session refresh", request: req, error });
-  }
-
-  // Cache ownership tag (BRAWUKA-573): the session cookie is HttpOnly, so
-  // this non-secret host-only cookie is the browser's only way to know which
-  // viewer owns IndexedDB. It is not an authority: every data read still
-  // verifies the session server-side.
-  if (req.cookies.get(VIEWER_COOKIE)?.value !== session.userId) {
-    next = withCarriedCookies(req, next);
-    next.cookies.set(VIEWER_COOKIE, session.userId, {
-      path: "/",
-      maxAge: AUTH_SESSION_EXPIRES_IN_SECONDS,
-      httpOnly: false,
-      sameSite: "lax",
-      secure,
-    });
-  }
-
-  const verifiedUser: SessionUser | null | undefined = verify
-    ? toSessionUser({
-        id: session.userId,
-        email: session.email,
-        name: session.name,
-        image: session.image,
-      })
-    : undefined;
-
-  if (verifiedUser !== undefined) {
-    if (!trySetVerifiedUserHeader(req.headers, verifiedUser)) {
-      logError({ route: "proxy verified-user encode", error: "oversized identity" });
-    }
-    next = withCarriedCookies(req, next);
-  }
-
-  return { response: next, verifiedUser, sessionRefreshed, hasSession: true };
+  return applyAuthenticatedSession(req, response, res.data, verify, sessionRefreshed);
 }

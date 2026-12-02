@@ -181,9 +181,8 @@ beforeAll(() => {
   fs.cpSync(path.join(REPO_ROOT, "scripts/devops"), scratchPath("repo/scripts/devops"), {
     recursive: true,
   });
-  fs.mkdirSync(scratchPath("repo/web/scripts"), { recursive: true });
-  fs.writeFileSync(scratchPath("repo/web/scripts/migrate.mjs"), "// stub\n");
-  fs.writeFileSync(scratchPath("repo/web/scripts/check-migration-drift.mjs"), "// stub\n");
+  fs.mkdirSync(scratchPath("repo/api-service/db/migrations"), { recursive: true });
+  fs.writeFileSync(scratchPath("repo/api-service/db/migrations/0001_init.up.sql"), "-- stub\n");
   fs.writeFileSync(scratchPath("snapshot.dump"), "not-a-real-archive\n");
   fs.mkdirSync(scratchPath("out"));
 });
@@ -531,7 +530,7 @@ describe("upgrade-staging.sh — direct-only migration selection", () => {
       env: { ...env, STAGING_DIRECT_URL: STAGING_DIRECT, STAGING_DATABASE_URL: STAGING_POOLED, DATABASE_URL: AMBIENT_POOLED },
     });
     expect(run.status).toBe(0);
-    expect(run.log).toContain(`node DATABASE_URL=${STAGING_DIRECT} scripts/migrate.mjs`);
+    expect(run.log).toContain(`psql ${STAGING_DIRECT} -v ON_ERROR_STOP=1 -f`);
   });
 
   it("honors --db-url over the scoped direct URL", () => {
@@ -539,7 +538,7 @@ describe("upgrade-staging.sh — direct-only migration selection", () => {
       env: { ...env, STAGING_DIRECT_URL: STAGING_DIRECT },
     });
     expect(run.status).toBe(0);
-    expect(run.log).toContain(`node DATABASE_URL=${OVERRIDE_URL} scripts/migrate.mjs`);
+    expect(run.log).toContain(`psql ${OVERRIDE_URL} -v ON_ERROR_STOP=1 -f`);
   });
 
   it("reads the environment file DIRECT_URL line when no scoped var is exported", () => {
@@ -548,7 +547,7 @@ describe("upgrade-staging.sh — direct-only migration selection", () => {
       envFile: { name: "staging", text: `DIRECT_URL=${FILE_DIRECT}\nDATABASE_URL=${FILE_POOLED}\n` },
     });
     expect(run.status).toBe(0);
-    expect(run.log).toContain(`node DATABASE_URL=${FILE_DIRECT} scripts/migrate.mjs`);
+    expect(run.log).toContain(`psql ${FILE_DIRECT} -v ON_ERROR_STOP=1 -f`);
   });
 
   it("refuses a pooled-only configuration for migrations", () => {
@@ -559,7 +558,7 @@ describe("upgrade-staging.sh — direct-only migration selection", () => {
     expect(run.status).not.toBe(0);
     expect(run.output).toContain("STAGING session connection is required");
     expect(run.output).not.toContain(STAGING_POOLED);
-    expect(run.log).not.toContain("scripts/migrate.mjs");
+    expect(run.log).not.toContain("-v ON_ERROR_STOP=1 -f");
   });
 
   it("skips resolution entirely under --dry-run", () => {
@@ -575,7 +574,7 @@ describe("upgrade-prod.sh — direct-only migration selection", () => {
       env: { PROD_DIRECT_URL: PROD_DIRECT, PROD_DATABASE_URL: PROD_POOLED, DATABASE_URL: AMBIENT_POOLED },
     });
     expect(run.status).toBe(0);
-    expect(run.log).toContain(`node DATABASE_URL=${PROD_DIRECT} scripts/migrate.mjs`);
+    expect(run.log).toContain(`psql ${PROD_DIRECT} -v ON_ERROR_STOP=1 -f`);
   });
 
   it("refuses a pooled-only configuration for migrations", () => {
@@ -586,7 +585,7 @@ describe("upgrade-prod.sh — direct-only migration selection", () => {
     expect(run.status).not.toBe(0);
     expect(run.output).toContain("PROD session connection is required");
     expect(run.output).not.toContain(PROD_POOLED);
-    expect(run.log).not.toContain("scripts/migrate.mjs");
+    expect(run.log).not.toContain("-v ON_ERROR_STOP=1 -f");
   });
 
   it("skips resolution entirely under --dry-run", () => {

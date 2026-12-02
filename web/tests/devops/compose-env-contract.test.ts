@@ -19,7 +19,7 @@ const STAGING_APP_ENV = path.join(DEPLOY, ".env.staging.example");
 const COMPOSE = path.join(DEPLOY, "docker-compose.prod.yml");
 const STAGING_COMPOSE = path.join(DEPLOY, "docker-compose.staging.yml");
 const AUTH_SOURCE = path.join(REPO_ROOT, "auth-service/src/auth.mjs");
-const WEB_META_SOURCE = path.join(REPO_ROOT, "web/lib/db/cafes/meta.ts");
+const API_META_SOURCE = path.join(REPO_ROOT, "api-service/service/cafes/meta.go");
 
 const BOOTSTRAP_KEYS = ["POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "APP_DB_PASSWORD"];
 const FORBIDDEN_IN_APP_ENV = [...BOOTSTRAP_KEYS, "RESTORE_URL", "STAGING_RESTORE_URL", "PROD_RESTORE_URL"];
@@ -71,8 +71,10 @@ function envFileEntries(block: string): string[] {
  * fails this guard instead of silently skipping the drift check.
  */
 function sourceDefault(file: string): string {
-  const match = fs.readFileSync(file, "utf8").match(new RegExp(`const DEFAULT_SERVICE_ACCOUNT_ID = "(${UUID_LITERAL})";`));
-  expect(match, `${path.relative(REPO_ROOT, file)} must declare DEFAULT_SERVICE_ACCOUNT_ID as an inline UUID literal`).not.toBeNull();
+  const match = fs
+    .readFileSync(file, "utf8")
+    .match(new RegExp(`(?:const DEFAULT_SERVICE_ACCOUNT_ID|DefaultServiceAccountID)\\s*=\\s*"(${UUID_LITERAL})"`));
+  expect(match, `${path.relative(REPO_ROOT, file)} must declare DefaultServiceAccountID as an inline UUID literal`).not.toBeNull();
   return match?.[1] ?? "";
 }
 
@@ -293,12 +295,12 @@ describe("prod compose environment contract", () => {
     expect(
       {
         "auth-service/src/auth.mjs": sourceDefault(AUTH_SOURCE),
-        "web/lib/db/cafes/meta.ts": sourceDefault(WEB_META_SOURCE),
+        "api-service/service/cafes/meta.go": sourceDefault(API_META_SOURCE),
       },
-      "auth and web defaults must match the compose default",
+      "auth and api-service defaults must match the compose default",
     ).toEqual({
       "auth-service/src/auth.mjs": composeDefaults.prod,
-      "web/lib/db/cafes/meta.ts": composeDefaults.prod,
+      "api-service/service/cafes/meta.go": composeDefaults.prod,
     });
   });
 

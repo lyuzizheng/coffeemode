@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { cache, type ReactNode } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
@@ -10,10 +11,9 @@ import { GalleryStrip } from "@/components/cafe/gallery-strip";
 import { OpenState } from "@/components/cafe/open-state";
 import { CreatorLine } from "@/components/discovery/creator-line";
 import { PolicyConsensus, ScorePair, WorkProfile } from "@/components/discovery/scores";
+import { fetchPublicCafe } from "@/lib/api-client";
 import { displayCityName, findCity } from "@/lib/cities";
-import { getCafe } from "@/lib/db/cafes";
-import { toPublicCafeDetail } from "@/lib/cafes/presentation";
-import { loadMapEntry, loadMapSession } from "@/lib/discovery/map-entry";
+import { loadMapEntry } from "@/lib/discovery/map-entry";
 import {
   cafeCanonicalPath,
   cafeJsonLd,
@@ -24,33 +24,23 @@ import {
 } from "@/lib/seo";
 import { getRequestOrigin } from "@/lib/site-origin";
 import { APP_NAME } from "@/lib/site";
-import type { CafeDetail, PublicCafeDetail } from "@/types/cafes";
-import type { StoredImage } from "@/types/images";
+import type { PublicCafeDetail } from "@/types/cafes";
+import type { PublicStoredImage } from "@/types/images";
 import { CafeAppShell } from "./cafe-app-shell";
 import { CafeDetailSeed } from "./cafe-detail-seed";
 import { CafePageActions } from "./cafe-page-actions";
 import { CafePageFeed } from "./cafe-page-feed";
 import { CafeOwnerControls } from "@/components/cafe/cafe-owner-controls";
-// DB-backed SSR page: render per request; the CDN cache header on /cafes/:id
+// API-backed SSR page: render per request; the CDN cache header on /cafes/:id
 // (next.config.ts, TTLs from web/config/app.yaml — DG105/DG107) absorbs the
-// viral-link traffic so Postgres does not.
+// viral-link traffic.
 export const dynamic = "force-dynamic";
 
-// React `cache` dedupes the lookup across generateMetadata + the page body
-// within one request. notFound() fires in generateMetadata: with no loading
-// boundary on this route (the map-home skeleton is scoped to `/` inside
-// app/(home)/, BRAWUKA-658) metadata resolves before the HTML shell flushes,
-// which commits the real 404 status (DG19). A notFound() thrown only from
-// the page body would be streamed with a 200 status.
-// React `cache` dedupes the viewer lookup across loadCafe + the page body.
-// The proxy verifies the session and hands it over on x-verified-user
-// (BRAWUKA-644), so loadMapSession costs no extra session read on this
-// route. The session is shared with the map-entry loader (DG124): the SSR
-// shell and the app it hydrates into resolve auth identically.
-const loadCafe = cache(async (id: string) => {
+const loadCafe = cache(async (id: string): Promise<PublicCafeDetail | null> => {
   if (!isValidUUID(id)) return null;
-  const { user } = await loadMapSession();
-  return getCafe(id, user?.id);
+  const res = await fetchPublicCafe(id, { requestHeaders: await headers() });
+  if (!res.ok || !res.data) return null;
+  return res.data;
 });
 
 export async function generateMetadata({
@@ -127,7 +117,7 @@ function CafeHeading({
   name: string;
   address: string | null;
   cityName: string | null;
-  openState: { opening_hours: CafeDetail["opening_hours"]; tz: CafeDetail["tz"] };
+  openState: { opening_hours: PublicCafeDetail["opening_hours"]; tz: PublicCafeDetail["tz"] };
   isPrivate: boolean;
   privateBadge: string;
   author: PublicCafeDetail["author"];
@@ -162,15 +152,11 @@ export default async function CafePage({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   const cafe = await loadCafe(id);
   if (!cafe) notFound();
-  const [session, entry] = await Promise.all([
-    loadMapSession(),
-    loadMapEntry({ lat: cafe.lat, lng: cafe.lng }),
-  ]);
-  const viewer = session.user;
+  const entry = await loadMapEntry({ lat: cafe.lat, lng: cafe.lng });
   // Owner view (DG146/DG147): delete + hide controls and the private badge
   // render only for the creator. Signed-in requests bypass the CDN shell
   // cache (cm_auth. cookie rule), so this never leaks into the shared shell.
-  const isOwner = Boolean(viewer && cafe.created_by === viewer.id);
+  const isOwner = cafe.owned_by_viewer;
   const isPrivate = cafe.visibility === "private";
 
   const td = await getTranslations("discovery");
@@ -179,10 +165,9 @@ export default async function CafePage({ params }: { params: Promise<{ id: strin
   const cityName = displayCityName(cafe.city, locale);
   const origin = await getRequestOrigin();
   const canonical = `${origin}${cafeCanonicalPath(cafe.id)}`;
-  const covers = (cafe.gallery ?? []).map((g: StoredImage) => g.card).filter(Boolean); // BRAWUKA-307: cafe.cover already derives from the first gallery card
+  const covers = (cafe.gallery ?? []).map((g: PublicStoredImage) => g.card).filter(Boolean); // BRAWUKA-307: cafe.cover already derives from the first gallery card
   // The public payload contract (DG13): client components receive only the
   // narrow slices, never the full row (see publicCafeShell).
-  const publicAttribution = toPublicCafeDetail(cafe, viewer?.id);
   const shell = publicCafeShell(cafe);
   const ownerControls = isOwner ? (
     <CafeOwnerControls
@@ -216,7 +201,6 @@ export default async function CafePage({ params }: { params: Promise<{ id: strin
         isPrivate={isPrivate}
         privateBadge={tc("private_badge")}
         galleryLabel={td("gallery_aria")}
-        publicAttribution={publicAttribution}
         ownerControls={ownerControls}
         accountInitial={entry.accountInitial}
       />
@@ -236,11 +220,10 @@ function CafeShellDocument({
   isPrivate,
   privateBadge,
   galleryLabel,
-  publicAttribution,
   ownerControls,
   accountInitial,
 }: {
-  cafe: CafeDetail;
+  cafe: PublicCafeDetail;
   shell: ReturnType<typeof publicCafeShell>;
   covers: string[];
   cityName: string | null;
@@ -248,7 +231,6 @@ function CafeShellDocument({
   isPrivate: boolean;
   privateBadge: string;
   galleryLabel: string;
-  publicAttribution: PublicCafeDetail;
   ownerControls: ReactNode;
   accountInitial?: string;
 }) {
@@ -268,12 +250,12 @@ function CafeShellDocument({
           openState={shell.openState}
           isPrivate={isPrivate}
           privateBadge={privateBadge}
-          author={publicAttribution.author}
-          maintainedByService={publicAttribution.maintained_by_service}
+          author={cafe.author}
+          maintainedByService={cafe.maintained_by_service}
         />
         <ScorePair stats={cafe.work_stats} />
         {/* SSR → client cache seed (BRAWUKA-283 P2-3): skips the detail re-fetch. */}
-        <CafeDetailSeed cafe={publicAttribution} />
+        <CafeDetailSeed cafe={cafe} />
         <CafePageActions cafe={shell.actions} cafeId={cafe.id} shareUrl={canonical} />
         {/* SSR shell: bars at final width, no entry motion (artifact §2). */}
         <WorkProfile stats={cafe.work_stats} animated={false} />

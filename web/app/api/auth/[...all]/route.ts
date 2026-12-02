@@ -1,6 +1,6 @@
 import { authServiceUrl } from "@/lib/auth/auth-service-client";
-import { apiError } from "@/lib/api/response";
 import { logError } from "@/lib/observability/server-log";
+import { jsonError } from "@/lib/security/json-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export const dynamic = "force-dynamic";
  */
 async function forward(request: Request): Promise<Response> {
   const base = authServiceUrl();
-  if (!base) return apiError("internal_error", 503);
+  if (!base) return jsonError("internal_error", { status: 503 });
   try {
     const url = new URL(request.url);
     const target = `${base}${url.pathname}${url.search}`;
@@ -49,7 +49,7 @@ async function forward(request: Request): Promise<Response> {
     return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
   } catch (error) {
     logError({ route: `${request.method} /api/auth`, error });
-    return apiError("internal_error", 500);
+    return jsonError("internal_error", { status: 500 });
   }
 }
 

@@ -213,22 +213,18 @@ mv "$WF.bak" "$WF"
 
 # Remove the real-DB command from unified CI.
 cp "$WF" "$WF.bak"
-grep -v 'test:integration' "$WF.bak" > "$WF"
+grep -v 'test:devops' "$WF.bak" > "$WF"
 if assert_mutated "integration command missing" "$WF.bak" "$WF"; then
   expect_failure "integration workflow missing real-DB command" env COFFEEMODE_ROOT="$TEST_ROOT" "$TEST_ROOT/.agents/scripts/check-ci-workflow.sh"
 fi
 mv "$WF.bak" "$WF"
 
 # Each real-DB suite is its own step: deleting exactly one must be detected with
-# its siblings still present, so `npm run test:integration` cannot stand in for
-# `test:integration:journey` / `:http` / `:images` (BRAWUKA-148). The removal is
-# line-anchored because the bare command is a prefix of the longer ones.
+# its siblings still present.
 for step_command in \
-  "npm run test:integration" \
-  "npm run test:integration:journey" \
-  "npm run test:integration:http" \
-  "npm run test:integration:images" \
-  "npm run test:coverage:integration"; do
+  "npm run test:devops" \
+  "make -C api-service ci" \
+  "make -C api-service itest"; do
   cp "$WF" "$WF.bak"
   grep -vE "^[[:space:]]*run:[[:space:]]*${step_command}[[:space:]]*$" "$WF.bak" > "$WF"
   if assert_mutated "step removed: $step_command" "$WF.bak" "$WF"; then
@@ -242,16 +238,6 @@ cp "$WF" "$WF.bak"
 grep -v "needs.changes.outputs.integration == 'true'" "$WF.bak" > "$WF"
 if assert_mutated "integration classifier condition missing" "$WF.bak" "$WF"; then
   expect_failure "integration job missing changed-path condition" env COFFEEMODE_ROOT="$TEST_ROOT" "$TEST_ROOT/.agents/scripts/check-ci-workflow.sh"
-fi
-mv "$WF.bak" "$WF"
-
-# The generated-bucket freshness step is an exact static step (BRAWUKA-746):
-# deleting it would let a stale `rate-limit-buckets.generated.ts` ship green,
-# because `--check` never rewrites the file on the way past.
-cp "$WF" "$WF.bak"
-grep -vE "^[[:space:]]*run:[[:space:]]*npm run check:buckets[[:space:]]*$" "$WF.bak" > "$WF"
-if assert_mutated "generated-bucket freshness step removed" "$WF.bak" "$WF"; then
-  expect_failure "static step missing: npm run check:buckets" env COFFEEMODE_ROOT="$TEST_ROOT" "$TEST_ROOT/.agents/scripts/check-ci-workflow.sh"
 fi
 mv "$WF.bak" "$WF"
 
@@ -289,7 +275,8 @@ echo "=== CI path classifier ==="
 FALSES=$'application=false\nintegration=false\nimage_service=false\npoi_service=false'
 expect_classifier "docs-only change" "$FALSES"$'\ndocs=true' "docs/STRUCTURE.md"
 expect_classifier "web UI change" $'application=true\nintegration=false\nimage_service=false\npoi_service=false\ndocs=false' "web/app/(home)/page.tsx"
-expect_classifier "web DB change" $'application=true\nintegration=true\nimage_service=false\npoi_service=false\ndocs=false' "web/lib/db/checkins.ts"
+expect_classifier "web lib change" $'application=true\nintegration=true\nimage_service=false\npoi_service=false\ndocs=false' "web/lib/api-client.ts"
+expect_classifier "api-service change" $'application=false\nintegration=true\nimage_service=false\npoi_service=false\ndocs=false' "api-service/service/cafes/meta.go"
 expect_classifier "shared package change" $'application=true\nintegration=true\nimage_service=true\npoi_service=true\ndocs=false' "packages/common/src/auth.ts"
 expect_classifier "CI authority change" $'application=true\nintegration=true\nimage_service=true\npoi_service=true\ndocs=true' ".github/workflows/ci.yml"
 expect_classifier "future workflow authority change" $'application=true\nintegration=true\nimage_service=true\npoi_service=true\ndocs=true' ".github/workflows/security.yml"
@@ -299,10 +286,7 @@ expect_classifier "generated agent adapter change" "$FALSES"$'\ndocs=true' "web/
 # report green while the gated specs never ran.
 INTEGRATION_GATED=$'application=true\nintegration=true\nimage_service=false\npoi_service=false\ndocs=false'
 expect_classifier "gated devops suite" "$INTEGRATION_GATED" "web/tests/devops/staging-journey.test.ts"
-expect_classifier "gated test helper entrypoint" "$INTEGRATION_GATED" "web/tests/db-helpers.test.ts"
-expect_classifier "gated integration suite" "$INTEGRATION_GATED" "web/tests/integration/db.integration.test.ts"
-expect_classifier "gated search integration suite" "$INTEGRATION_GATED" "web/tests/integration/db-search.integration.test.ts"
-expect_classifier "gated profile identity integration suite" "$INTEGRATION_GATED" "web/tests/integration/db-profile-identity.integration.test.ts"
+expect_classifier "gated restore-drill suite" "$INTEGRATION_GATED" "web/tests/devops/restore-drill.test.ts"
 # A suite's harness runs only where the suite runs, so the fixture the journey
 # suites read (and the setup file every suite loads) is gated too (BRAWUKA-206).
 expect_classifier "journey fixture" "$INTEGRATION_GATED" "web/tests/fixtures/mock-dataset.ts"
@@ -354,7 +338,7 @@ rm -rf "$PROBE_TEST_DIR"
 # that tree is `integration-gate`, so none of these can land ungated — and the
 # fault injection below proves the checker, not just the arm, holds that line.
 CONSUMER_PROBE_DIR="$TEST_ROOT/web/tests/journey-support"
-CONSUMER_SUITE="$TEST_ROOT/web/tests/integration/user-journey-discovery-creation.integration.test.ts"
+CONSUMER_SUITE="$TEST_ROOT/web/tests/devops/restore-drill.test.ts"
 
 # a) an ESM-style `.js` specifier naming a `.ts` fixture.
 # b) an `fs` read by path, which no import rule can see.
@@ -421,7 +405,7 @@ mv "$CONSUMER_SUITE.bak" "$CONSUMER_SUITE"
 # child of it schedules the gate, so the check accepts it rather than demanding a
 # routing decision for something already covered.
 cp "$CONSUMER_SUITE" "$CONSUMER_SUITE.bak"
-printf 'const PROBE_DYN = await import(`@/lib/db/${"search"}.ts`);\n' | cat - "$CONSUMER_SUITE.bak" > "$CONSUMER_SUITE"
+printf 'const PROBE_DYN = await import(`@/lib/auth/${"env"}.ts`);\n' | cat - "$CONSUMER_SUITE.bak" > "$CONSUMER_SUITE"
 if assert_mutated "gated suite dynamically imports a gated family" "$CONSUMER_SUITE.bak" "$CONSUMER_SUITE"; then
   expect_pass "check-ci-classification" env COFFEEMODE_ROOT="$TEST_ROOT" "$TEST_ROOT/.agents/scripts/check-ci-classification.sh"
 fi
@@ -429,7 +413,7 @@ mv "$CONSUMER_SUITE.bak" "$CONSUMER_SUITE"
 
 # A path named in prose is not a dependency: a comment mentioning a unit-only
 # test file must not drag it into the gated set.
-COMMENT_SUITE="$TEST_ROOT/web/tests/integration/http-user-lifecycle.integration.test.ts"
+COMMENT_SUITE="$TEST_ROOT/web/tests/devops/staging-journey.test.ts"
 cp "$COMMENT_SUITE" "$COMMENT_SUITE.bak"
 printf '// see tests/components/checkin.test.tsx for the unit-level shape\n' | cat - "$COMMENT_SUITE.bak" > "$COMMENT_SUITE"
 if assert_mutated "comment naming a unit-only test file" "$COMMENT_SUITE.bak" "$COMMENT_SUITE"; then
@@ -468,11 +452,11 @@ printf 'probe\n' > "$TEST_ROOT/newtop/file.txt"
 expect_failure "check-ci-classification" env COFFEEMODE_ROOT="$TEST_ROOT" "$TEST_ROOT/.agents/scripts/check-ci-classification.sh"
 rm -rf "$TEST_ROOT/newtop"
 
-# A registered suite the real-DB coverage ratchet never measures.
+# Removing the registered `test:devops` script from `web/package.json` must fail.
 PKG_FIXTURE="$TEST_ROOT/web/package.json"
 cp "$PKG_FIXTURE" "$PKG_FIXTURE.bak"
-sed 's# tests/db-helpers.test.ts tests/devops --config# tests/db-helpers.test.ts --config#' "$PKG_FIXTURE.bak" > "$PKG_FIXTURE"
-if assert_mutated "coverage script no longer measures a registered suite" "$PKG_FIXTURE.bak" "$PKG_FIXTURE"; then
+grep -v '"test:devops"' "$PKG_FIXTURE.bak" > "$PKG_FIXTURE"
+if assert_mutated "test:devops script removed" "$PKG_FIXTURE.bak" "$PKG_FIXTURE"; then
   expect_failure "check-ci-classification" env COFFEEMODE_ROOT="$TEST_ROOT" "$TEST_ROOT/.agents/scripts/check-ci-classification.sh"
 fi
 mv "$PKG_FIXTURE.bak" "$PKG_FIXTURE"
@@ -582,30 +566,6 @@ if assert_mutated "backticked manual marker with a non-runnable proof" "$CMATRIX
     env COFFEEMODE_ROOT="$TEST_ROOT" "$TEST_ROOT/.agents/scripts/check-coverage-matrix.sh"
 fi
 mv "$CMATRIX.bak" "$CMATRIX"
-
-echo ""
-echo "=== Fault injection: generated-bucket freshness (check:buckets) ==="
-
-# A bucket added to the YAML without re-running the generator must fail
-# `--check` (BRAWUKA-746), and `--check` must not rewrite the file on its way
-# past — a self-healing check would ship the stale bytes it just replaced.
-RL_YAML="$TEST_ROOT/web/config/rate-limits.yaml"
-RL_GEN="$TEST_ROOT/web/lib/api/rate-limit-buckets.generated.ts"
-cp "$RL_YAML" "$RL_YAML.bak"
-gen_before="$(cksum < "$RL_GEN")"
-printf '\nharness-probe-bucket:\n  windowMs: 60000\n  maxRequests: 1\n' >> "$RL_YAML"
-if assert_mutated "bucket added to the YAML only" "$RL_YAML.bak" "$RL_YAML"; then
-  expect_failure "stale generated buckets" node "$TEST_ROOT/web/scripts/generate-rate-limit-buckets.mjs" --check
-fi
-if [[ "$gen_before" == "$(cksum < "$RL_GEN")" ]]; then
-  echo "  ok: --check left the generated file untouched"
-  PASS=$((PASS + 1))
-else
-  echo "  FAIL: --check rewrote the generated file"
-  FAIL=$((FAIL + 1))
-fi
-mv "$RL_YAML.bak" "$RL_YAML"
-expect_pass "regenerated baseline passes --check" node "$TEST_ROOT/web/scripts/generate-rate-limit-buckets.mjs" --check
 
 echo ""
 echo "=== Fault injection: check-links ==="

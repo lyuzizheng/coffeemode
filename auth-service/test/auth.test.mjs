@@ -58,7 +58,7 @@ async function applySchema() {
     );
   `);
   const migration = await readFile(
-    new URL("../../web/db/migrations/0035_better_auth.sql", import.meta.url),
+    new URL("../../api-service/db/migrations/0035_better_auth.up.sql", import.meta.url),
     "utf8",
   );
   await admin.query(migration);

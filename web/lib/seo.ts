@@ -7,7 +7,7 @@
 import { r2PublicUrl } from "@/lib/images/constants";
 import type { WorkStats } from "@/lib/stats/work-stats";
 import type { WeeklyHours } from "@/lib/hours";
-import type { CafeDetail } from "@/types/cafes";
+import type { PublicCafeDetail } from "@/types/cafes";
 
 /** Canonical cafe path — id-based, stable across renames (DG104). */
 export function cafeCanonicalPath(id: string): string {
@@ -30,7 +30,7 @@ export function ogHookParams(stats: WorkStats): { score: number; count: number }
  * read queries; the write-frozen `cafes.cover` column is dropped in v25).
  * Null means the dynamic fallback card route must be used instead.
  */
-export function cafeOgImageUrl(cafe: Pick<CafeDetail, "gallery">): string | null {
+export function cafeOgImageUrl(cafe: Pick<PublicCafeDetail, "gallery">): string | null {
   const key = cafe.gallery[0]?.card ?? null;
   return key ? r2PublicUrl(key) : null;
 }
@@ -41,7 +41,7 @@ export function cafeOgImageUrl(cafe: Pick<CafeDetail, "gallery">): string | null
  * there is no score — schema.org forbids empty aggregate ratings.
  */
 export function cafeJsonLd(
-  cafe: Pick<CafeDetail, "name" | "address" | "city" | "lat" | "lng" | "work_stats">,
+  cafe: Pick<PublicCafeDetail, "name" | "address" | "city" | "lat" | "lng" | "work_stats">,
   url: string,
 ): Record<string, unknown> {
   const hook = ogHookParams(cafe.work_stats);
@@ -97,7 +97,9 @@ interface PublicCafeShell {
  * provider ids, and full-size R2 keys in the served HTML. The shell composes
  * exclusively from these slices.
  */
-export function publicCafeShell(cafe: CafeDetail): PublicCafeShell {
+export function publicCafeShell(
+  cafe: Pick<PublicCafeDetail, "opening_hours" | "tz" | "name" | "lat" | "lng" | "gallery">,
+): PublicCafeShell {
   return {
     openState: { opening_hours: cafe.opening_hours, tz: cafe.tz },
     actions: { name: cafe.name, lat: cafe.lat, lng: cafe.lng },

@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
+import { fetchProfileAndStats } from "@/lib/api-client";
 import { getCurrentUser } from "@/lib/auth/get-user";
 import { profileFromUser } from "@/lib/auth/profiles";
-import { getProfile } from "@/lib/db/profile";
 import { SettingsView } from "@/components/settings/settings-view";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,13 @@ export async function generateMetadata(): Promise<Metadata> {
  * renders a sign-in gate row instead of hiding the page behind auth. */
 export default async function SettingsPage() {
   const user = await getCurrentUser();
-  const profile = user ? await getProfile(user.id) : null;
+  let profile = null;
+  if (user) {
+    const res = await fetchProfileAndStats({ requestHeaders: await headers() }).catch(() => null);
+    if (res?.ok && res.data) {
+      profile = res.data.profile;
+    }
+  }
   const accountInitial = user
     ? (profile?.displayName ?? profileFromUser(user).displayName)[0]?.toUpperCase()
     : undefined;

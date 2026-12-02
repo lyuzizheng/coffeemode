@@ -119,15 +119,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Generated-artifact freshness (BRAWUKA-746). `--check` re-renders the
-      # module in memory and compares it byte-for-byte, so a stale
-      # `web/lib/api/rate-limit-buckets.generated.ts` fails here instead of
-      # being silently regenerated; the step is pinned by
-      # `.agents/scripts/check-ci-workflow.sh`.
-      - name: Generated rate-limit buckets are fresh
-        run: npm run check:buckets
-
-      # Same freshness contract for the CDN edge rule (BRAWUKA-821):
+      # Freshness contract for the CDN edge rule (BRAWUKA-821):
       # `deploy/dokploy/{cache-rules,cloudflare-cache-rules}.json` are
       # generated from `web/config/app.yaml` seo.shellCache via
       # web/lib/cache-policy.ts —
@@ -140,9 +132,6 @@ jobs:
 
       - name: Structure guard (budgets, duplication, layer boundaries, exemption ratchet)
         run: npm run check:structure
-
-      - name: Route guard (apiRoute/origin allowlists, spec 0009 §5 / spec 0011 D5)
-        run: npm run check:guards
 
       - name: Lint
         run: npm run lint
@@ -432,54 +421,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Start MinIO
-        working-directory: .
-        run: |
-          docker compose up -d --wait minio
-          docker compose run --rm minio-init
-
-      - name: Install image-service dependencies (for image round-trip)
-        working-directory: .
-        run: npm ci --prefix image-service
-
-      - name: Real Postgres integration tests
+      - name: Devops and real-DB contract tests
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-          BETTER_AUTH_URL: http://localhost:3000
-          AUTH_SERVICE_URL: http://localhost:3001
-        run: npm run test:integration
-
-
-      - name: Real Postgres user journey integration tests
-        env:
-          DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-        run: npm run test:integration:journey
-      - name: Real Postgres HTTP lifecycle integration tests
-        env:
-          DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-          BETTER_AUTH_URL: http://localhost:3000
-          AUTH_SERVICE_URL: http://localhost:3001
-        run: npm run test:integration:http
-      - name: Real MinIO/R2 image round-trip tests
-        env:
-          DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-        run: npm run test:integration:images
-
-      # The only coverage measurement left (BRAWUKA-682 retired the unit
-      # ratchet): it ratchets `lib/db/**` — the layer this job is about —
-      # alone (BRAWUKA-173).
-      - name: Real-DB coverage ratchet (lib/db)
-        env:
-          DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-        run: npm run test:coverage:integration
-
-      - name: Upload real-DB coverage report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-integration-report
-          path: web/coverage-integration
-          if-no-files-found: ignore
+          RUN_INTEGRATION: "1"
+        run: npm run test:devops
 
   auth-service-gate:
     needs: changes

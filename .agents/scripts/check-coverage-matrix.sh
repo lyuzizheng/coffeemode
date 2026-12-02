@@ -129,10 +129,11 @@ fi
 # non-runnable material belongs in §4 (residual gaps), which is prose and exempt.
 
 CANONICAL_ROOTS=(
-  "" "web/" "web/tests/" "web/tests/integration/" "web/tests/components/"
+  "" "web/" "web/tests/" "web/tests/components/"
   "web/tests/devops/" "web/tests/helpers/" "web/tests/fixtures/"
-  "web/scripts/" "web/scripts/lib/" "web/lib/" "web/lib/api/" "web/shared/"
+  "web/scripts/" "web/scripts/lib/" "web/lib/" "web/shared/"
   "auth-service/" "auth-service/test/" "scripts/agent-qa/"
+  "api-service/" "api-service/tests/integration/"
   "web/config/" "docs/" "deploy/" "scripts/" "image-service/" "poi-service/"
 )
 
@@ -161,11 +162,11 @@ matrix_section() { # $1 = section number prefix, e.g. "## 1." — wording may ch
 
 gate_class() {
   case "$1" in
-    test:integration*) printf 'integration' ;;
-    test:unit)         printf 'component' ;;
-    test:e2e)          printf 'browser' ;;
-    test:e2e:*)        printf 'browser' ;;
-    *)                 printf '' ;;
+    api:itest|test:devops) printf 'integration' ;;
+    test:unit)             printf 'component' ;;
+    test:e2e)              printf 'browser' ;;
+    test:e2e:*)            printf 'browser' ;;
+    *)                     printf '' ;;
   esac
 }
 
@@ -173,6 +174,9 @@ scripts_block="$(sed -n '/"scripts"[[:space:]]*:/,/^[[:space:]]*}/p' web/package
 GATE_ALIASES="$(printf '%s\n' "$scripts_block" | grep -oE '"[^"]+"[[:space:]]*:' | sed -E 's/^"//; s/"[[:space:]]*:$//' || true)"
 if [[ -z "$GATE_ALIASES" ]]; then
   fail "web/package.json scripts unreadable (gate aliases cannot be validated)"
+else
+  # `api:itest` represents `make -C api-service itest` in `api-service-gate`.
+  GATE_ALIASES="$GATE_ALIASES"$'\napi:itest'
 fi
 
 MANUAL_ROW_IDS=""
@@ -248,7 +252,7 @@ while IFS= read -r row; do
       if [[ -z "$(ref_matches "$ref")" ]]; then
         fail "$row_id proving file missing: $ref (no file under the canonical roots)"
       fi
-    done <<< "$(printf '%s\n' "$proving_cell" | backticked | grep -E '\.(ts|tsx|mjs)$' || true)"
+    done <<< "$(printf '%s\n' "$proving_cell" | backticked | grep -E '\.(ts|tsx|mjs|go)$' || true)"
   fi
 done <<< "$MATRIX_ROWS"
 if [[ -n "$MATRIX_ROWS" && "$ERRORS" -eq "$ERRORS_BEFORE_ROWS" ]]; then
@@ -269,7 +273,7 @@ while IFS= read -r row; do
     if [[ -z "$(ref_matches "$ref")" ]]; then
       fail "§3 helper table references missing file: $ref"
     fi
-  done <<< "$(printf '%s\n' "$row" | backticked | grep -E '\.(ts|tsx|mjs)$' || true)"
+  done <<< "$(printf '%s\n' "$row" | backticked | grep -E '\.(ts|tsx|mjs|go)$' || true)"
 done <<< "$HELPER_ROWS"
 if [[ -n "$HELPER_ROWS" && "$ERRORS" -eq "$ERRORS_BEFORE_HELPERS" ]]; then
   ok "§3 helper table references resolve"

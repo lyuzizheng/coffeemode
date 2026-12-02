@@ -1,20 +1,13 @@
-import "server-only";
-
 import { createHash } from "node:crypto";
-import { isBetaEmailAllowed } from "@/lib/db/beta";
+import type { SessionStatusResponse } from "@/lib/api-client";
 import { emitTelemetryLine } from "@/lib/observability/server-log";
 
 /**
- * The closed-beta admission decision (BRAWUKA-970, spec 0001 §Closed beta).
+ * Closed-beta admission helpers (BRAWUKA-970, spec 0001 §Closed beta).
  *
- * One function answers "may this identity use the product", and every server
- * boundary asks it — the auth service before user/session creation, the API
- * wrapper (`guard`), and the page proxy. No client-side flag exists: hiding a button
- * is not a gate.
- *
- * An identity with no email address (anonymous session, provider without an
- * email claim) is refused: the beta is invitation-only, and an invitation is
- * an email address.
+ * The authoritative allowlist check lives in `api-service` (`GET /api/session`).
+ * This module translates `SessionStatusResponse` into the page gate's decision
+ * shape and writes the privacy-preserving `beta.denied` audit line.
  */
 
 export type BetaDenialReason = "not_allowlisted" | "no_email";
@@ -22,23 +15,15 @@ export type BetaDecision =
   | { allowed: true }
   | { allowed: false; reason: BetaDenialReason };
 
-/**
- * Decide for one identity. `email` is whatever the verified session carries;
- * `null`/`undefined`/blank refuses without a database read.
- *
- * No process-local cache exists on purpose (BRAWUKA-972 criterion 1): a
- * revoke must refuse the NEXT request, and any cache of an `allowed` answer
- * would keep a revoked account inside for its TTL. The only query this
- * costs is a primary-key lookup on `beta_allowlist`, and only for a request
- * that already carries a verified session — anonymous traffic never gets
- * here.
- */
-export async function betaDecisionFor(email: string | null | undefined): Promise<BetaDecision> {
+/** Derive a beta admission decision from `GET /api/session` status. */
+export function betaDecisionFromSession(
+  status: SessionStatusResponse | null | undefined,
+  email: string | null | undefined,
+): BetaDecision {
+  if (status?.beta_allowed) return { allowed: true };
   const normalized = email?.trim().toLowerCase() ?? "";
   if (normalized === "") return { allowed: false, reason: "no_email" };
-
-  const allowed = await isBetaEmailAllowed(normalized);
-  return allowed ? { allowed: true } : { allowed: false, reason: "not_allowlisted" };
+  return { allowed: false, reason: "not_allowlisted" };
 }
 
 /**

@@ -58,17 +58,15 @@ else
     fi
   done
 
-  # The application gates are pinned as substrings: `npm run test:unit` is a
-  # distinct token from `test:integration*`, so no integration step can satisfy
-  # it (the integration commands are pinned exactly below).
-  for gate in "npm run typecheck" "npm run lint" "npm run check:structure" "npm run check:guards" "npm run check:i18n" "npm run test:unit" "npm run test:e2e" "npm run lhci" "npm run build"; do
+  # The application gates are pinned as substrings.
+  for gate in "npm run typecheck" "npm run lint" "npm run check:structure" "npm run check:i18n" "npm run test:unit" "npm run test:e2e" "npm run lhci" "npm run build"; do
     if ! grep -q "$gate" "$workflow"; then
       echo "ci.yml missing application gate: $gate"
       fail=1
     fi
   done
 
-  for requirement in "postgis/postgis:" "@sha256:" "DATABASE_URL:" "pg_isready" "coverage-integration"; do
+  for requirement in "postgis/postgis:" "@sha256:" "DATABASE_URL:" "pg_isready" "api-service-gate:"; do
     if ! grep -q "$requirement" "$workflow"; then
       echo "ci.yml missing real-DB requirement: $requirement"
       fail=1
@@ -76,31 +74,18 @@ else
   done
 
   # Every real-DB suite runs as its own step, so each command is pinned
-  # individually and exactly. `npm run test:integration` is a prefix of
-  # `test:integration:journey` / `:http` / `:images`, so a substring check keeps
-  # passing after any single step is deleted — the suite would silently stop
-  # running while the gate stayed green (BRAWUKA-148).
+  # individually and exactly.
   for integration_command in \
-    "npm run test:integration" \
-    "npm run test:integration:journey" \
-    "npm run test:integration:http" \
-    "npm run test:integration:images" \
-    "npm run test:coverage:integration"; do
+    "npm run test:devops" \
+    "make -C api-service ci" \
+    "make -C api-service itest"; do
     if ! grep -qE "^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]*${integration_command}[[:space:]]*$" "$workflow"; then
       echo "ci.yml missing real-DB step: $integration_command"
       fail=1
     fi
   done
 
-  # Generated-artifact freshness is its own exact step: `--check` never rewrites
-  # the tree, so deleting this step would let a stale generated bucket file ship
-  # green (BRAWUKA-746).
-  if ! grep -qE "^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]*npm run check:buckets[[:space:]]*$" "$workflow"; then
-    echo "ci.yml missing static step: npm run check:buckets"
-    fail=1
-  fi
-
-  # Same generated-artifact contract for the cafe-shell CDN edge rule
+  # Generated-artifact contract for the cafe-shell CDN edge rule
   # (BRAWUKA-821): deleting this step would let `cache-rules.json` drift
   # from `web/config/app.yaml` silently.
   if ! grep -qE "^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]*npm run check:cache-rules[[:space:]]*$" "$workflow"; then

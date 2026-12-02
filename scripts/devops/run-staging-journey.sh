@@ -12,8 +12,9 @@
 #   0. Drift precheck: repo migrations vs staging ledger
 #      (web/scripts/check-migration-drift.mjs, read-only; names the gap, never
 #      applies anything — step 1 converges it).
-#   1. Setup: idempotent migrations via web/scripts/migrate.mjs, then a check
-#      that the standalone `auth_*` tables exist (skippable with --skip-setup).
+#   1. Setup: idempotent migrations via api-service/cmd/migrate
+#      (api-service/db/migrations), then a check that the standalone `auth_*`
+#      tables exist (skippable with --skip-setup).
 #   2. Run: real-DB journey suites (API calls + stored-state assertions) with
 #      ALLOW_REMOTE_INTEGRATION_DB=1. Each suite provisions isolated
 #      `{prefix}_{pid}_{uuid}` databases and drops them in afterAll

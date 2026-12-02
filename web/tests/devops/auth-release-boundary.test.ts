@@ -201,6 +201,7 @@ function makeTree(): Tree {
   for (const [name, body] of Object.entries({
     docker: DOCKER_STUB,
     curl: CURL_STUB,
+    migrate: NOOP_STUB,
     node: NOOP_STUB,
     psql: NOOP_STUB,
     sleep: NOOP_STUB,

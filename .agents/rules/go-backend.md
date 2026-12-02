@@ -19,7 +19,7 @@ Before editing `api-service/`, read:
 - **Async**: Always use `util/async.Go` or `util/async.GoWithTimeout` in `service/`. Never spawn raw `go func()` in `service/`.
 - **Context keys**: Use typed private keys via `util/context.go` or `common/meta`. Never pass raw string keys to `context.WithValue` / `ctx.Value`.
 - **Errors**: Return typed `*errs.APIError` from `common/errs` (1:1 parity with `web/shared/errors.ts` and Spec 0011 flat JSON envelope). Wrap DAL/DB errors with `util/dbutil.Wrap*`.
-- **Database & migrations**: Use `pgx/v5` + `sqlc` (`api-service/dal/model/`). Never hand-edit `dal/model/`; edit `api-service/db/query/*.sql` and run `make -C api-service generate`. Shipped `api-service/db/migrations/*.up.sql` files are immutable — add a new numbered migration synced with `web/db/migrations/`. Multi-table writes must use an explicit transaction (`Begin` -> `WithTx(tx)` -> `Commit`).
+- **Database & migrations**: Use `pgx/v5` + `sqlc` (`api-service/dal/model/`). Never hand-edit `dal/model/`; edit `api-service/db/query/*.sql` and run `make -C api-service generate`. Shipped `api-service/db/migrations/*.up.sql` files are immutable — add a new numbered migration in `api-service/db/migrations/` (the sole migration source of truth). Multi-table writes must use an explicit transaction (`Begin` -> `WithTx(tx)` -> `Commit`).
 - **Product config**: Read thresholds, TTLs, and rate-limit buckets from `config.ProductConfig` (`web/config/app.yaml`, `web/config/rate-limits.yaml`), never hardcode them.
 - **Service READMEs**: Every `api-service/service/<domain>/` package must maintain a concise `README.md` covering responsibilities, invariants, and side effects (enforced by `api-service/scripts/lint-comprehensive.sh`).
 

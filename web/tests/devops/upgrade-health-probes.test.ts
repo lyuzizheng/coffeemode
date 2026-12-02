@@ -87,6 +87,11 @@ printf 'psql %s\\n' "$*" >> "$STUB_LOG"
 exit 0
 `;
 
+const MIGRATE_STUB = `#!/usr/bin/env bash
+printf 'migrate %s\\n' "$*" >> "$STUB_LOG"
+exit 0
+`;
+
 // The retry loops sleep 3s between polls; stubbing it keeps the cases that
 // exercise the full retry budget (persistently unhealthy, or gated) instant.
 const SLEEP_STUB = `#!/usr/bin/env bash
@@ -109,6 +114,7 @@ beforeAll(() => {
   fs.writeFileSync(path.join(stubBin, "docker"), DOCKER_STUB, { mode: 0o755 });
   fs.writeFileSync(path.join(stubBin, "node"), NODE_STUB, { mode: 0o755 });
   fs.writeFileSync(path.join(stubBin, "psql"), PSQL_STUB, { mode: 0o755 });
+  fs.writeFileSync(path.join(stubBin, "migrate"), MIGRATE_STUB, { mode: 0o755 });
   fs.writeFileSync(path.join(stubBin, "sleep"), SLEEP_STUB, { mode: 0o755 });
   fs.mkdirSync(scratchPath("home"));
   const devops = scratchPath("repo/scripts/devops");

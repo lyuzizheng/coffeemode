@@ -288,10 +288,17 @@ if [ "$SKIP_MIGRATIONS" = false ]; then
       error "CRITICAL: Unable to run database migrations! Directory '${MIGRATIONS_DIR}' is required."
       exit 1
     fi
-    for sql_file in "${MIGRATIONS_DIR}"/*.up.sql; do
-      [[ -f "$sql_file" ]] || continue
-      psql "$MIGRATION_URL" -v ON_ERROR_STOP=1 -f "$sql_file"
-    done
+    if command -v migrate >/dev/null 2>&1; then
+      migrate -path "${MIGRATIONS_DIR}" -database "$MIGRATION_URL" up
+    elif [[ -d "${REPO_ROOT}/api-service" ]] && command -v go >/dev/null 2>&1; then
+      (
+        cd "${REPO_ROOT}/api-service"
+        DATABASE_URL="$MIGRATION_URL" go run ./cmd/migrate
+      )
+    else
+      error "CRITICAL: Unable to run database migrations! Install golang-migrate ('migrate') or Go toolchain with api-service checkout."
+      exit 1
+    fi
     ok "Database schema migrations applied to Staging."
   else
     ok "[DRY-RUN] Staging database schema migration simulated (STAGING_DIRECT_URL session connection, no container check)."

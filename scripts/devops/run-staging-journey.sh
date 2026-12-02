@@ -127,12 +127,11 @@ fi
 export VITEST_MAX_WORKERS="$STAGING_MAX_WORKERS"
 
 case "$SUITE" in
-  journey) SUITE_CMDS=("npm run test:integration:journey") ;;
-  http)    SUITE_CMDS=("npm run test:integration:http") ;;
-  db)      SUITE_CMDS=("npm run test:integration") ;;
-  all)     SUITE_CMDS=("npm run test:integration"
-                       "npm run test:integration:journey"
-                       "npm run test:integration:http") ;;
+  journey) SUITE_CMDS=("make -C api-service itest") ;;
+  http)    SUITE_CMDS=("make -C api-service itest") ;;
+  db)      SUITE_CMDS=("npm --prefix web run test:devops") ;;
+  all)     SUITE_CMDS=("make -C api-service itest"
+                       "npm --prefix web run test:devops") ;;
 esac
 
 LOCK_HOST="$(printf '%s' "$STAGING_DATABASE_URL" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://([^/@?#]*@)?##; s#[/?#].*##; s#:#_#g')"
@@ -140,12 +139,11 @@ LOCK_DIR="${TMPDIR:-/tmp}/coffeemode-staging-journey-${LOCK_HOST}.lock"
 
 if [[ "$DRY_RUN" == "1" ]]; then
   log "Plan (dry-run; nothing executed):"
-  log "  0. drift precheck: node scripts/check-migration-drift.mjs --database-url \$STAGING_DATABASE_URL"
-  [[ "$SKIP_SETUP" == "0" ]] && log "  1. setup: node web/scripts/migrate.mjs (DATABASE_URL=$STAGING_DATABASE_URL) + auth_* table check"
+  [[ "$SKIP_SETUP" == "0" ]] && log "  1. setup: api-service migrations (DATABASE_URL=$STAGING_DATABASE_URL) + auth_* table check"
   [[ "$SKIP_SETUP" == "1" ]] && log "  1. setup: skipped"
   i=2
   for cmd in "${SUITE_CMDS[@]}"; do
-    log "  $i. run (cd web): VITEST_MAX_WORKERS=$STAGING_MAX_WORKERS $cmd"
+    log "  $i. run: VITEST_MAX_WORKERS=$STAGING_MAX_WORKERS $cmd"
     i=$((i + 1))
   done
   [[ "$SKIP_CLEANUP" == "0" ]] && log "  $i. cleanup: node scripts/cleanup-stale-test-dbs.mjs --apply"
@@ -163,17 +161,13 @@ trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
 log "Lock acquired: $LOCK_DIR (concurrency group: staging-journey)"
 
 if [[ "$SKIP_SETUP" == "0" ]]; then
-  # BRAWUKA-337 drift precheck: fail fast when the staging ledger trails the
-  # repo (setup would apply the delta anyway — this names the drift first so
-  # the log shows promotion was blocked by drift, not by a setup failure).
-  log "Step 0: migration-drift precheck (repo vs staging ledger)"
-  node "$WEB_DIR/scripts/check-migration-drift.mjs" --database-url "$STAGING_DATABASE_URL" || \
-    warn "drift precheck reported a gap — setup below will converge it; promotion stays blocked until this precheck is green"
-  log "Step 1: staging setup (migrations + auth schema verify)"
+  log "Step 1: staging setup (ledger-aware api-service migrations + auth schema verify)"
   if [[ "$SETUP_VERIFY_ONLY" == "1" || "$SETUP_DRY_RUN" == "1" ]]; then
     log "  migrations: skipped (--setup-verify-only / --setup-dry-run)"
+  elif command -v migrate >/dev/null 2>&1; then
+    migrate -path "$REPO_ROOT/api-service/db/migrations" -database "$STAGING_DATABASE_URL" up
   else
-    node "$WEB_DIR/scripts/migrate.mjs"
+    ( cd "$REPO_ROOT/api-service" && DATABASE_URL="$STAGING_DATABASE_URL" go run ./cmd/migrate )
   fi
   # Auth tables live in the environment database (BRAWUKA-1082). A missing
   # table after migration is a schema gap, not an auth outage.
@@ -193,7 +187,9 @@ else
 fi
 
 log "Step 2: user-journey suites ($SUITE) against staging (VITEST_MAX_WORKERS=$STAGING_MAX_WORKERS)"
-cd "$WEB_DIR"
+cd "$REPO_ROOT"
+export TEST_DATABASE_URL="$STAGING_DATABASE_URL"
+export RUN_INTEGRATION=1
 for cmd in "${SUITE_CMDS[@]}"; do
   # shellcheck disable=SC2086
   log "Running: VITEST_MAX_WORKERS=$STAGING_MAX_WORKERS $cmd"

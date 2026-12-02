@@ -60,9 +60,12 @@ export function clearAuthCookies(req: NextRequest, response: NextResponse): void
 
 function withCarriedHeaders(req: NextRequest, response: NextResponse): NextResponse {
   const next = NextResponse.next({ request: req });
-  for (const cookie of response.cookies.getAll()) next.cookies.set(cookie);
-  for (const raw of response.headers.getSetCookie?.() ?? []) {
-    next.headers.append("set-cookie", raw);
+  if (typeof response.headers.getSetCookie === "function") {
+    for (const raw of response.headers.getSetCookie()) {
+      next.headers.append("set-cookie", raw);
+    }
+  } else {
+    for (const cookie of response.cookies.getAll()) next.cookies.set(cookie);
   }
   return next;
 }

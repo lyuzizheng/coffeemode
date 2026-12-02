@@ -105,11 +105,14 @@ function betaRewrite(
   target.search = denied ? "?denied=1" : "";
   const response = NextResponseClass.rewrite(target);
   response.headers.set("Cache-Control", "private, no-store");
-  for (const cookie of carry.cookies.getAll()) {
-    response.cookies.set(cookie);
-  }
-  for (const raw of carry.headers.getSetCookie?.() ?? []) {
-    response.headers.append("set-cookie", raw);
+  if (typeof carry.headers.getSetCookie === "function") {
+    for (const raw of carry.headers.getSetCookie()) {
+      response.headers.append("set-cookie", raw);
+    }
+  } else {
+    for (const cookie of carry.cookies.getAll()) {
+      response.cookies.set(cookie);
+    }
   }
   return response;
 }

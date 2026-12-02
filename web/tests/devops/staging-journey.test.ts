@@ -59,7 +59,7 @@ describe("Staging journey runner — CLI contracts", () => {
       STAGING_DATABASE_URL: "postgres://staging.invalid:5432/staging",
     });
     expect(out).toContain("auth_* table check");
-    expect(out).toContain("npm run test:integration:journey");
+    expect(out).toContain("make -C api-service itest");
     expect(out).toContain("cleanup-stale-test-dbs.mjs --apply");
   });
 
@@ -68,7 +68,7 @@ describe("Staging journey runner — CLI contracts", () => {
       STAGING_DATABASE_URL: "postgres://staging.invalid:5432/staging",
     });
     // Single source (spec 0010 S4/S6): the value in app.yaml staging.maxWorkers.
-    expect(out).toContain("VITEST_MAX_WORKERS=4 npm run test:integration:journey");
+    expect(out).toContain("VITEST_MAX_WORKERS=4 make -C api-service itest");
     expect(out).toContain("concurrency group: staging-journey");
   });
 
@@ -77,7 +77,7 @@ describe("Staging journey runner — CLI contracts", () => {
       STAGING_DATABASE_URL: "postgres://staging.invalid:5432/staging",
       STAGING_MAX_WORKERS: "2",
     });
-    expect(out).toContain("VITEST_MAX_WORKERS=2 npm run test:integration:journey");
+    expect(out).toContain("VITEST_MAX_WORKERS=2 make -C api-service itest");
   });
 
   it("a second instance against the same server exits at the mkdir lock", () => {

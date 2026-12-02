@@ -94,6 +94,11 @@ printf 'node DATABASE_URL=%s %s\\n' "\${DATABASE_URL:-}" "$*" >> "$STUB_LOG"
 exit 0
 `;
 
+const MIGRATE_STUB = `#!/usr/bin/env bash
+printf 'migrate %s\\n' "$*" >> "$STUB_LOG"
+exit 0
+`;
+
 const DOCKER_STUB = `#!/usr/bin/env bash
 printf 'docker %s\\n' "$*" >> "$STUB_LOG"
 exit 0
@@ -117,6 +122,7 @@ const STUBS: Record<string, string> = {
   pg_dump: PG_DUMP_STUB,
   pg_restore: PG_RESTORE_STUB,
   psql: PSQL_STUB,
+  migrate: MIGRATE_STUB,
   sha256sum: SHA256SUM_STUB,
   node: NODE_STUB,
   docker: DOCKER_STUB,
@@ -530,7 +536,7 @@ describe("upgrade-staging.sh — direct-only migration selection", () => {
       env: { ...env, STAGING_DIRECT_URL: STAGING_DIRECT, STAGING_DATABASE_URL: STAGING_POOLED, DATABASE_URL: AMBIENT_POOLED },
     });
     expect(run.status).toBe(0);
-    expect(run.log).toContain(`psql ${STAGING_DIRECT} -v ON_ERROR_STOP=1 -f`);
+    expect(run.log).toContain(`-database ${STAGING_DIRECT} up`);
   });
 
   it("honors --db-url over the scoped direct URL", () => {
@@ -538,7 +544,7 @@ describe("upgrade-staging.sh — direct-only migration selection", () => {
       env: { ...env, STAGING_DIRECT_URL: STAGING_DIRECT },
     });
     expect(run.status).toBe(0);
-    expect(run.log).toContain(`psql ${OVERRIDE_URL} -v ON_ERROR_STOP=1 -f`);
+    expect(run.log).toContain(`-database ${OVERRIDE_URL} up`);
   });
 
   it("reads the environment file DIRECT_URL line when no scoped var is exported", () => {
@@ -547,7 +553,7 @@ describe("upgrade-staging.sh — direct-only migration selection", () => {
       envFile: { name: "staging", text: `DIRECT_URL=${FILE_DIRECT}\nDATABASE_URL=${FILE_POOLED}\n` },
     });
     expect(run.status).toBe(0);
-    expect(run.log).toContain(`psql ${FILE_DIRECT} -v ON_ERROR_STOP=1 -f`);
+    expect(run.log).toContain(`-database ${FILE_DIRECT} up`);
   });
 
   it("refuses a pooled-only configuration for migrations", () => {
@@ -558,7 +564,7 @@ describe("upgrade-staging.sh — direct-only migration selection", () => {
     expect(run.status).not.toBe(0);
     expect(run.output).toContain("STAGING session connection is required");
     expect(run.output).not.toContain(STAGING_POOLED);
-    expect(run.log).not.toContain("-v ON_ERROR_STOP=1 -f");
+    expect(run.log).not.toContain("migrate -path");
   });
 
   it("skips resolution entirely under --dry-run", () => {
@@ -574,7 +580,7 @@ describe("upgrade-prod.sh — direct-only migration selection", () => {
       env: { PROD_DIRECT_URL: PROD_DIRECT, PROD_DATABASE_URL: PROD_POOLED, DATABASE_URL: AMBIENT_POOLED },
     });
     expect(run.status).toBe(0);
-    expect(run.log).toContain(`psql ${PROD_DIRECT} -v ON_ERROR_STOP=1 -f`);
+    expect(run.log).toContain(`-database ${PROD_DIRECT} up`);
   });
 
   it("refuses a pooled-only configuration for migrations", () => {
@@ -585,7 +591,7 @@ describe("upgrade-prod.sh — direct-only migration selection", () => {
     expect(run.status).not.toBe(0);
     expect(run.output).toContain("PROD session connection is required");
     expect(run.output).not.toContain(PROD_POOLED);
-    expect(run.log).not.toContain("-v ON_ERROR_STOP=1 -f");
+    expect(run.log).not.toContain("migrate -path");
   });
 
   it("skips resolution entirely under --dry-run", () => {

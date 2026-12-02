@@ -132,7 +132,7 @@ Before completing any state-changing service method, verify:
 | Import `encoding/json` in production code | Use `util/json.go` (`bytedance/sonic`) |
 | `context.WithValue(ctx, "key", v)` | Typed private key helpers in `util/context.go` |
 | Hand-edit `dal/model/*.go` | Edit `db/query/*.sql` and run `make generate` |
-| Edit shipped `db/migrations/*.up.sql` | Add a new numbered migration (synced with `web/db/migrations/`) |
+| Edit shipped `db/migrations/*.up.sql` | Add a new numbered migration in `api-service/db/migrations/` |
 | Return `fmt.Errorf(...)` for API errors | Return typed `*errs.APIError` from `common/errs` |
 | Mutate `config.AppConfig` in `t.Parallel()` tests | Run sequentially or inject config/dependencies |
 | Hold DB transactions open during R2/HTTP calls | Run upstream I/O before `Begin` or post-commit |

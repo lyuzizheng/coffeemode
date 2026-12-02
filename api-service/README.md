@@ -13,9 +13,9 @@ Standalone Go HTTP API backend for CoffeeMode / CafeMood, built with Cloudwego H
 From the repository root:
 
 ```bash
-# 1. Start PostGIS and apply migrations
+# 1. Start PostGIS and apply migrations (via api-service/cmd/migrate)
 docker compose up -d --wait postgres
-DATABASE_URL=postgres://coffeemode:coffeemode@127.0.0.1:5432/coffeemode npm --prefix web run db:migrate
+DATABASE_URL=postgres://coffeemode:coffeemode@127.0.0.1:5432/coffeemode go -C api-service run ./cmd/migrate
 
 # 2. Configure local environment (or copy api-service/config.example.yml -> api-service/config.yml)
 cp api-service/config.example.yml api-service/config.yml
@@ -23,10 +23,11 @@ cp api-service/config.example.yml api-service/config.yml
 # 3. Run the API server (default :8080)
 make -C api-service run
 
-# 4. Verify liveness & readiness
+# 4. Verify liveness, readiness, and session probe
 curl http://localhost:8080/ping
 curl http://localhost:8080/api/health
 curl http://localhost:8080/api/heartbeat
+curl http://localhost:8080/api/session
 ```
 
 To proxy `web/` product `/api/*` requests to `api-service` while keeping `/api/auth/*` on `auth-service`, start `web/` with `API_SERVICE_URL=http://127.0.0.1:8080` (wired in `web/next.config.ts`).
@@ -43,7 +44,9 @@ To proxy `web/` product `/api/*` requests to `api-service` while keeping `/api/a
 | `make -C api-service lint-fix` | Format (`goimports` + `gofmt`) and auto-fix lint issues |
 | `make -C api-service generate` | Run `go generate ./...` and `sqlc generate` |
 | `make -C api-service ci` | Full local CI gate (`fmt-check`, `lint-strict`, `build-check`, `test-cover`) |
-| `make -C api-service itest` | Run black-box integration tests against real PostGIS (`-tags integration`) |
+| `make -C api-service itest` | Run black-box integration tests (`S0`–`S7`) against real PostGIS (`-tags integration`) |
+| `make -C api-service itest-cover` | Run integration tests with `GOCOVERDIR` binary coverage report |
+| `go -C api-service run ./cmd/migrate` | Apply embedded `db/migrations/*.up.sql` against `DATABASE_URL` |
 | `make -C api-service docker-build` | Build container image from `api-service/dockerfile` |
 
 ## Key Environment Variables
@@ -72,7 +75,8 @@ All keys in `config.example.yml` can be provided via `config.yml` or `UPPER_SNAK
 ```text
 api-service/
   main.go                   Composition root: config -> logger -> metrics -> dal -> cache -> integration -> service -> Hertz
-  router.go                 All HTTP route registrations and per-route middleware chains
+  router.go                 All HTTP route registrations (including GET /api/session) and per-route middleware chains
+  cmd/migrate/              Standalone migration CLI applying embedded db/migrations/*.up.sql via golang-migrate
   config/                   Viper runtime config + typed product config (web/config/app.yaml, rate-limits.yaml)
   common/                   Cross-cutting primitives: cache, enums, errs (Spec 0011), logger, meta, metrics, response
   middleware/               PanicRecovery, CORS, LoggerMetadata, Metrics, Origin, Auth/OptionalAuth, BetaGate, RateLimit
@@ -82,9 +86,9 @@ api-service/
   db/                       Embedded SQL migrations (migrations/) and sqlc query files (query/)
   dto/                      Request/response DTO structs shared across handler and service layers
   integration/              Outbound HTTP/SDK clients (authservice, imageservice, mapkit, poiservice, turnstile)
-  util/                     Shared helpers: async, cities, context.go, dbutil, geo, hours, json.go (sonic), validation
+  util/                     Shared helpers: async, cities, context.go, dbutil (pgtype.go), geo, hours, json.go (sonic), validation (checkin.go)
   scripts/                  lint-comprehensive.sh custom convention gate
-  tests/integration/        Black-box real-PostGIS integration suite (S0-S6)
+  tests/integration/        Black-box real-PostGIS integration suite (S0-S7) + GOCOVERDIR coverage
   docs/                     Architecture, coding standards, and code conventions
 ```
 

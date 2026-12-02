@@ -51,7 +51,7 @@ Accepted
 - A bug fix adds a regression test that fails on the reproduced defect when the
   affected boundary is testable.
 - Only real Postgres proves SQL semantics. Changes to migrations, embedded SQL,
-  triggers, transactions, or DB-backed flows require `npm run test:integration`
+  triggers, transactions, or DB-backed flows require `make -C api-service itest`
   against real Postgres/PostGIS and assertions on returned and stored state.
 - User-visible behavior requires browser/manual evidence. Automated pixel
   comparison is optional and non-blocking until canonical baselines exist.
@@ -61,9 +61,9 @@ Accepted
 | Changed area | Required local gate |
 | --- | --- |
 | `web/` logic/UI | focused test, then `cd web && npm run verify` |
-| `web/db/`, `web/lib/`, DB-backed routes or integration suite | web gate plus `cd web && npm run test:integration` |
-| `image-service/` | `npm run typecheck` in `image-service/`; storage-boundary changes also `cd web && npm run test:integration:images` (real MinIO via docker compose) |
-| `web/lib/images/` | web gate plus `cd web && npm run test:integration:images` |
+| `api-service/`, migrations, SQL, or DB-backed API flows | `make -C api-service ci` plus `make -C api-service itest` (real PostGIS) |
+| `web/tests/devops/` or infra/deploy scripts | `cd web && npm run test:devops` |
+| `image-service/` | `npm run typecheck` in `image-service/` |
 | `poi-service/` | `npm run typecheck` in `poi-service/` |
 | docs, `.agents/`, `.codex/`, CI authority | preflight + harness self-test + required independent semantic review |
 
@@ -73,13 +73,14 @@ Risk and independent-review requirements are defined only in
 ### Commands
 
 ```text
-web: npm run typecheck, lint, check:structure, check:duplication, check:file-size, check:i18n, build, check:bundle, check:buckets, gen:buckets, check:cache-rules, gen:cache-rules, verify, lhci
-web component tests: npm run test:unit (vitest run tests/components --passWithNoTests — scoped so RUN_INTEGRATION-gated suites stay out; an empty family is a legal state, not a failure)
-web real DB: npm run db:migrate, npm run test:integration, npm run test:integration:journey, npm run test:integration:http, npm run test:integration:images, npm run test:integration:all, npm run test:coverage:integration
+web: npm run typecheck, lint, check:structure, check:duplication, check:file-size, check:i18n, build, check:bundle, check:cache-rules, gen:cache-rules, verify, lhci
+web component tests: npm run test:unit (vitest run tests/components --passWithNoTests — an empty family is a legal state, not a failure)
+web devops contracts: npm run test:devops (vitest run tests/devops)
+api-service: make -C api-service ci (fmt-check, lint-strict, build-check, test-cover), make -C api-service itest (real PostGIS S0-S7), make -C api-service itest-cover (GOCOVERDIR), go -C api-service run ./cmd/migrate
 web browser smoke: npm run test:e2e (Playwright MVP smoke suite), npm run lhci (Lighthouse CI performance budgets), npm run check:visual (local visual render evidence)
 web browser auth E2E: npm run test:e2e:auth (browser-level OAuth: provider start with the state cookie + CSP form-action + PKCE, synthetic callback, sign-out with the auth service up and down, account switch, allowlist revocation; needs a production build and a Postgres/PostGIS database; AUTH_E2E_ONLY=<check> selects one check), npm run test:e2e:auth:mutations (reintroduces the four regressions the suite exists for and requires each to fail the owning check), npm run test:smoke:auth:staging (the same start checks against a deployed origin, stopping at the provider consent page; needs CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET)
 services: npm run typecheck, lint, check:file-size, check:suppressions
-staging journey: STAGING_DATABASE_URL=<postgres with CREATEDB> scripts/devops/run-staging-journey.sh --suite <journey|http|db|all> (migrations via web/scripts/migrate.mjs, auth_* schema check, cleanup via web/scripts/cleanup-stale-test-dbs.mjs --apply)
+staging journey: STAGING_DATABASE_URL=<postgres with CREATEDB> scripts/devops/run-staging-journey.sh --suite <journey|http|db|all> (migrations via api-service/cmd/migrate, auth_* schema check, cleanup via web/scripts/cleanup-stale-test-dbs.mjs --apply)
 agent harness: .agents/scripts/preflight.sh, .agents/scripts/harness-self-test.sh, .agents/scripts/check-runtime-pins.sh
 ```
 
@@ -106,10 +107,11 @@ ungated harness file, or a registered suite the coverage ratchet does not measur
 appears without a routing decision, or when a unit-only path starts scheduling the
 DB-backed gate:
 
-- `application-static`: `web/` changes (typecheck, structure guard — file/function budget, duplication budget, layer boundaries, exemption ratchet — route guard (`npm run check:guards`, apiRoute/origin allowlists), generated-artifact freshness (`npm run check:buckets`: re-renders `web/lib/api/rate-limit-buckets.generated.ts` from `web/config/rate-limits.yaml`; `npm run check:cache-rules`: re-renders `deploy/dokploy/cache-rules.json` from `web/config/app.yaml` `seo.shellCache` — both compare in memory and fail on a byte difference without rewriting the file), lint, i18n key parity, component unit tests (`npm run test:unit`, `tests/components/**`), build, bundle budget check, bundle analysis, PWA validation);
+- `application-static`: `web/` changes (typecheck, structure guard — file/function budget, duplication budget, layer boundaries including `web-runtime-no-pg`, exemption ratchet — generated-artifact freshness (`npm run check:cache-rules`: re-renders `deploy/dokploy/cache-rules.json` from `web/config/app.yaml` `seo.shellCache`, comparing in memory and failing on a byte difference without rewriting the file), lint, i18n key parity, component unit tests (`npm run test:unit`, `tests/components/**`), build, bundle budget check, bundle analysis, PWA validation);
 - `application-e2e`: `web/` changes (build, Playwright E2E smoke suite, and Lighthouse CI performance budgets against seeded fixtures) — runs in parallel with `application-static`;
 - `auth-e2e`: `web/` and auth-boundary changes (build, then `npm run test:e2e:auth`): the browser-level OAuth suite — a production build behind a local HTTPS terminator, the real auth service, a real `postgis` database, and a fake Google that replaces only the consent navigation and the server-side token exchange. It covers the provider start (state cookie, CSP `form-action`, PKCE), the synthetic callback, sign-out with the auth service up and down, account switch, and allowlist revocation. The `auth-e2e-mutations` job runs the same suite against four deliberately reintroduced regressions and is `workflow_dispatch`-only because each mutation rebuilds the bundle;
-- `integration-gate`: DB/SQL-capable web boundaries and shared-package changes — runs real Postgres DB tests (`npm run test:integration`), real Postgres user-journey tests (`npm run test:integration:journey`), real Postgres HTTP lifecycle tests (`npm run test:integration:http`), and real MinIO/R2 image round-trip (`npm run test:integration:images`) sequentially on one `postgis` service + `docker compose up minio` (merged for efficiency; was `integration-gate` + `images-integration-gate`), then the real-DB coverage ratchet (`npm run test:coverage:integration`) against the same live stack. Branch protection that still requires the legacy `images-integration-gate` name should migrate to `integration-gate` + `ci-gate` (see migration note below);
+- `api-service-gate`: `api-service/`, `web/config/`, and shared-contract changes — runs `make -C api-service ci` (`fmt-check`, `golangci-lint`, `scripts/lint-comprehensive.sh`, `go build ./...`, `go test -race -cover ./...`) and `make -C api-service itest` (black-box real-PostGIS integration suite `S0`–`S7` against `postgis/postgis:16-3.4` with all 35 migrations applied via `api-service/cmd/migrate`);
+- `integration-gate`: devops/infra and shared-boundary changes — runs `npm run test:devops` (`web/tests/devops/**`) against real `postgis` + MinIO;
 - `image-service-gate`: image-service and shared-package changes (typecheck, structural lint, file budget, exemption ratchet, deploy config guard);
 - `poi-service-gate`: poi-service and shared-package changes (typecheck, structural lint, file budget, exemption ratchet);
 - `ci-gate`: always aggregates selected job results.
@@ -332,18 +334,13 @@ when the family is empty, so deleting a defunct contract test (PR #737 did)
 never fails every `web/**` PR — the gate guards where such tests may live, not
 how many exist. Coverage measurement survives only at the real-DB layer below.
 
-`npm run test:coverage:integration` runs the registered
-real-DB suites once more under the live Postgres/PostGIS + MinIO stack and
-enforces its own floors — declared in `web/vitest.integration-coverage.config.mts`
-and scoped to `web/lib/db/**`, the layer whose contract is SQL semantics. It runs
-blocking in `integration-gate` (reusing the stack that job already starts) and
-uploads `web/coverage-integration`; `check-ci-workflow.sh` fails preflight if the
-step or its artifact is removed. Registration and measurement are the same
-set: every file registered in a `test:integration:*` script must be measured
-by this ratchet, and every file the ratchet measures must be reachable through
-a registered script — `measured ⊆ registered` and `registered ⊆ measured`,
-asserted by `.agents/scripts/check-ci-classification.sh` (BRAWUKA-341 closes
-the two currently unregistered `RUN_INTEGRATION` files).
+Backend real-DB integration and coverage live in Go `api-service/` (ADR-0012 / Epic #838):
+`make -C api-service itest` runs the compiled `api-service` binary against real
+Docker PostGIS (`api-service/tests/integration/`, scenarios `S0`–`S7`), and
+`make -C api-service itest-cover` collects `GOCOVERDIR` binary coverage across
+the real-PostGIS run. `web/` retains `npm run test:devops` (`web/tests/devops/**`)
+for infra/deployment contracts and `npm run test:unit` (`web/tests/components/**`)
+for rendered component contracts.
 
 ### Test maintenance contract
 
@@ -351,34 +348,27 @@ How tests evolve when features land (one writer per change, per `AGENTS.md`):
 
 - New user trace → new row in `docs/agent/test-coverage.md` (§5 slice index
   must cover every READY slice) plus a proving test at the cheapest layer
-  that can prove the contract: `integration` (real Postgres/HTTP) for
-  server-side behavior, `browser` evidence (`npm run test:e2e` /
+  that can prove the contract: `integration` (`api-service/tests/integration/`,
+  `make -C api-service itest` for backend API/SQL behavior, or `web/tests/devops/`
+  for infra contracts), `browser` evidence (`npm run test:e2e` /
   `npm run check:visual`) when user-visible behavior changes, `component`
-  only for a rendered contract that HTTP cannot reach. The mocked layer is
-  retired — do not add `*.test.*` files outside `tests/integration/`,
-  `tests/devops/`, and `tests/components/` (component contracts, run by
-  `npm run test:unit`; see AGENTS.md §Testing).
+  only for a rendered contract that HTTP cannot reach. In `web/`, do not add
+  `*.test.*` files outside `tests/devops/` and `tests/components/` (component
+  contracts, run by `npm run test:unit`; see AGENTS.md §Testing).
   The row's proving files must exist and its gate cell must name a
-  `web/package.json` script whose layer matches the row's declared layers —
+  runnable gate whose layer matches the row's declared layers —
   `.agents/scripts/check-coverage-matrix.sh` enforces this on every change
   (BRAWUKA-746). A row that is not backed by a runnable gate must say `manual`
   in the gate cell (it is then reported as unenforced) and be justified in §4;
   historical or deleted paths never belong in a §1 row.
-- New production helper used by ≥2 suites → move it to `web/tests/helpers/*`
-  (infra: `db`/`r2`; service: `auth`/`fixtures`) instead of duplicating it;
-  helpers never embed product logic.
-- New integration suite → provision via `provisionTestDatabase` and drop via
-  `cleanupIntegrationDatabase` in `afterAll`; gate the file on
-  `RUN_INTEGRATION` with `describe.skip` by default so a flagless run stays
-  Docker-free, and register the file in the matching `test:integration:*` script
-  (CI `integration-gate` runs only registered files) plus in
-  `test:coverage:integration`, which the real-DB ratchet measures —
-  `.agents/scripts/check-ci-classification.sh` fails when the two disagree.
+- New backend integration scenario → add it under `api-service/tests/integration/`
+  (`//go:build integration`) using the shared harness (`harness.go`, `seed.go`,
+  `http_helpers.go`) and run `make -C api-service itest` / `itest-cover`.
 - New staging-affecting flow → extend `scripts/devops/run-staging-journey.sh`
   suites and `docs/devops/LIFECYCLE.md`, never point integration helpers at
   staging without `ALLOW_REMOTE_INTEGRATION_DB=1`.
 - Bug fix → regression test that fails on the reproduced defect when the
-  affected boundary is testable (real-DB for SQL, browser E2E for UI).
+  affected boundary is testable (real-DB Go integration for SQL/API, browser E2E for UI).
 
 
 ### Observability
@@ -399,19 +389,14 @@ The traceability matrix lives at `docs/agent/test-coverage.md` (S3 testkit-cover
 
 ## Acceptance criteria
 
-- `npm run verify` remains the full web type/lint/i18n/build/bundle-budget gate, plus generated-artifact freshness: `npm run check:buckets` runs `scripts/generate-rate-limit-buckets.mjs --check` first, so a `web/config/rate-limits.yaml` edit without a re-run of `npm run gen:buckets` fails locally with the stale bytes left in place.
-- A stale `web/lib/api/rate-limit-buckets.generated.ts` fails the `application-static` step `npm run check:buckets` without being rewritten, and deleting that exact `run:` line from `ci.yml` fails preflight (`.agents/scripts/check-ci-workflow.sh`, BRAWUKA-746). The same contract covers the CDN edge rule: a stale `deploy/dokploy/cache-rules.json` fails `npm run check:cache-rules`, and deleting that `run:` line fails preflight (BRAWUKA-821).
+- `npm run verify` remains the full web type/lint/i18n/structure/build/bundle-budget gate, plus generated-artifact freshness: a stale `deploy/dokploy/cache-rules.json` fails `npm run check:cache-rules` without being rewritten, and deleting that exact `run:` line from `ci.yml` fails preflight (`.agents/scripts/check-ci-workflow.sh`, BRAWUKA-821).
 - Lighthouse CI enforces performance (>= 80 on cafe detail per spec 0001:1182), accessibility, best practices, and SEO budgets against seeded deterministic fixtures.
 - The bundle budget measures the clean build output across all of `.next/static` against typed limits in `web/config/app.yaml`.
 - Real Postgres remains required for DB/SQL behavior.
-- `npm run test:coverage:integration` enforces the real-DB `web/lib/db/**` floors in `web/vitest.integration-coverage.config.mts` under `RUN_INTEGRATION=1`; removing that step or its uploaded report from `ci.yml` fails preflight.
-- Each `integration-gate` step is pinned individually by exact `run:` command in `.agents/scripts/check-ci-workflow.sh`: deleting `npm run test:integration`, `test:integration:journey`, `test:integration:http`, `test:integration:images`, or `test:coverage:integration` from `ci.yml` fails preflight, and a shorter command never satisfies a longer one's requirement.
+- `api-service-gate` pins `make -C api-service ci` and `make -C api-service itest` in `.agents/scripts/check-ci-workflow.sh`; deleting either step from `ci.yml` fails preflight.
+- `integration-gate` pins `npm run test:devops` in `.agents/scripts/check-ci-workflow.sh`; deleting it from `ci.yml` fails preflight.
 - The component unit suite is pinned by the same script: deleting the `npm run test:unit` step from `application-static` fails preflight (BRAWUKA-719).
-- A changed path that holds (or feeds) a `RUN_INTEGRATION` suite schedules `integration-gate`; `.agents/scripts/check-ci-classification.sh` asserts this on every PR — non-test files under `web/tests/**` by default however they are consumed, import-reachable paths by closure, failing on a specifier it cannot resolve — and fails on any tracked path with no routing rule.
-- The set of files registered in `test:integration:*` scripts equals the set
-  measured by `test:coverage:integration` (`measured ⊆ registered` and
-  `registered ⊆ measured`); `.agents/scripts/check-ci-classification.sh`
-  asserts both directions on every PR.
+- A changed path that holds (or feeds) a gated suite schedules its required gate; `.agents/scripts/check-ci-classification.sh` asserts this on every PR and fails on any tracked path with no routing rule.
 - The `staging-journey` workflow runs `run-staging-journey.sh` on push to
   `main`, nightly, and on dispatch, serialized by its `concurrency` group with
   secrets scoped to the `staging` GitHub Environment; it is never a required

@@ -72,7 +72,7 @@ service's Environment tab, or a `--env-file` for a manual run):
 | `SERVICE_ACCOUNT_ID` | no | leave unset; the default `00000000-0000-4000-a000-000000000001` is the only supported value (BRAWUKA-1094) |
 
 **Leave `SERVICE_ACCOUNT_ID` unset** (BRAWUKA-1094). The default UUID is the
-only supported value. `web/db/migrations/0016_seed_service_account.sql` seeds
+only supported value. `api-service/db/migrations/0016_seed_service_account.up.sql` seeds
 that profile in every database, and `identityBackfillPending` in
 `auth-service/src/auth.mjs` exempts exactly one UUID — the configured one. A
 non-default override therefore makes the seeded row the orphan: the guard
@@ -114,8 +114,8 @@ GOOGLE_CLIENT_ID=<google client id> GOOGLE_CLIENT_SECRET=<google client secret> 
 
 - The auth service uses all four auth values from the Compose project
   environment. The `auth_*` tables are created by
-  `web/db/migrations/0035_better_auth.sql` via the web entrypoint migration
-  step.
+  `api-service/db/migrations/0035_better_auth.up.sql` via the `api-service`
+  migration step (`api-service/cmd/migrate` / `RUN_MIGRATIONS_ON_BOOT=true`).
 
 ### `SERVICE_ACCOUNT_ID` stays at the default (BRAWUKA-1092, BRAWUKA-1094)
 
@@ -130,7 +130,7 @@ variable is absent:
 
 **Do not override it in either place.** The default is the only supported value
 (BRAWUKA-1094), and holding the same override in both environments is still not
-enough. `web/db/migrations/0016_seed_service_account.sql` seeds the default
+enough. `api-service/db/migrations/0016_seed_service_account.up.sql` seeds the default
 profile in every database, and the identity-backfill guard exempts only the
 configured UUID:
 
@@ -145,7 +145,7 @@ A future override needs a migration that moves the seeded `profiles` row to the
 new UUID and re-labels the cafes already handed to the service account
 (`cafes.created_by`), then a dry run that shows the guard clear. Until such a
 migration ships, leave the variable unset in both environments. The default is
-repeated in `auth-service/src/auth.mjs`, `web/lib/db/cafes/meta.ts` and both
+repeated in `auth-service/src/auth.mjs`, `api-service/service/cafes/meta.go`, and both
 compose files; `web/tests/devops/compose-env-contract.test.ts` fails when any
 copy drifts.
 
@@ -240,18 +240,16 @@ The **response phase** implements the contract's `bypass.onResponseSetCookie`: a
 
 `scripts/devops/check-cache-policy.mjs` is the checked relationship between the two files. It evaluates the payload the way Cloudflare does (last match wins) for representative requests in both phases — default locale, `zh` header, `locale=zh` cookie, session cookie, staging, out-of-scope, and a `Set-Cookie` response — and requires the payload to implement every signal the contract declares: each active `cache: true` rule must carry the exact negation of every declared cookie, cookie prefix, `Accept-Language` substring and hostname, extracted as top-level conjuncts by token depth rather than by substring, so a partial value (`locale=fr`), a case-folded literal (`"SB-"`) or a negated compound fails closed instead of being waved through. It also requires every cache-eligible rule to keep `edge_ttl.mode: respect_origin` with no `default` override, pins every non-cacheable status to `no-store` (304 exempt on purpose), and checks the response-phase `Set-Cookie` no-store rule; disabled rules are skipped the way the edge skips them. The representative cases and payload-shape checks live in `scripts/devops/lib/cache-policy-checks.mjs`, the contract-to-payload coverage in `scripts/devops/lib/cache-policy-coverage.mjs`, and the evaluator they share in `scripts/devops/lib/rules-language.mjs`; the retained suites are `web/tests/devops/apply-cache-rules.test.ts` (applier, zero-PUT refusals) and `web/tests/devops/cache-rules-drift.test.ts` (generated artifacts and their outcomes). The guard is bounded to this policy shape: it is not a general Cloudflare Rules-language prover, and the representative request table is a regression net, not a proof over arbitrary policies.
 
-## Schema Migrations on Every Deploy (BRAWUKA-690)
+## Schema Migrations on Every Deploy (BRAWUKA-690, ADR-0012)
 
-Every web container runs the idempotent migration runner (`web/scripts/migrate.mjs`) **before** the Next.js server starts, via the image entrypoint `web/docker-entrypoint.sh`:
+`api-service` owns the single-source-of-truth SQL migrations (`api-service/db/migrations/*.up.sql`), applied via `api-service/cmd/migrate` (or `RUN_MIGRATIONS_ON_BOOT=true` on container boot) using the `golang-migrate` `schema_migrations` ledger:
 
 - **Why**: the Dokploy deploy path (`build` + `up`) had no migration step, so `schema_migrations` trailed the repo and queries touching newer columns failed with Postgres `42703` (staging `cafes.source` → `/api/cafes/[id]` 500, BRAWUKA-688 → BRAWUKA-690).
-- **When**: every container start — each staging/prod deploy, `docker compose up`, swarm task replacement, and restart. Current ledger → no-op; concurrent starts are serialized by `pg_advisory_lock`, and each pending migration runs in its own transaction.
-- **Environment**: uses the container's own `DATABASE_URL` — the injection both compose files already declare (`${DATABASE_URL:?...}` + `env_file`). No additional Dokploy configuration, schedule, or webhook is required.
-- **Fail-closed**: a migration error exits the container non-zero, so a drifted schema is never served (`restart: unless-stopped` retries on staging; prod's `deploy.update_config.failure_action: rollback` keeps the previous task). With `DATABASE_URL` unset (local/CI runs without a database) migrations are skipped and the app keeps its documented fail-closed `db_unavailable` contract.
-- **Prod first deploy (BRAWUKA-500)**: the gate lives in the image, so the first `web-prod` start migrates the prod database before the server accepts traffic — no manual step to forget.
-- The manual pre-deploy path (`upgrade-staging.sh` / `upgrade-prod.sh` migration step, run from a repo checkout) still works; the entrypoint re-verifies the ledger at start, so drift cannot reappear even when a deploy skips the script.
-
-Image requirement: `web/Dockerfile` copies `db/migrations` and `docker-entrypoint.sh` into the runtime stage — those `COPY` lines are load-bearing, do not remove them.
+- **When**: every `api-service` container start (when `RUN_MIGRATIONS_ON_BOOT=true`) or explicit `cmd/migrate` pre-deploy step. Current ledger → no-op; concurrent starts are serialized by `golang-migrate` advisory locking, and each pending migration runs in its own transaction.
+- **Environment**: uses `DATABASE_URL`. No additional Dokploy configuration, schedule, or webhook is required.
+- **Fail-closed**: a migration error exits the container non-zero, so a drifted schema is never served (`restart: unless-stopped` retries on staging; prod's `deploy.update_config.failure_action: rollback` keeps the previous task).
+- **Prod first deploy (BRAWUKA-500)**: running `api-service` with `RUN_MIGRATIONS_ON_BOOT=true` (or invoking `cmd/migrate` before starting traffic) migrates the prod database before accepting requests.
+- `web/` is a thin frontend with zero runtime `pg` imports and does not run SQL migrations at startup.
 
 ## Nightly Recompute & Autopilot Failure Alerting (BRAWUKA-475 / BRAWUKA-476)
 

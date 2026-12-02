@@ -78,9 +78,10 @@ COMPLETE    Implemented and verified against the test gates
 ```text
 typecheck     tsc --noEmit (web, poi-service, image-service)
 unit          Vitest unit/component tests (npm test)
-integration   REAL-Postgres suite (npm run test:integration, RUN_INTEGRATION=1)
-              — REQUIRED for slices touching web/db/migrations/*.sql, embedded
-              SQL, or DB-backed lib flows; reasoning-only SQL validation never
+integration   REAL-Postgres suite (`make -C api-service itest` / `itest-cover`,
+              `api-service/tests/integration/` S0–S7) — REQUIRED for slices
+              touching `api-service/db/migrations/*.up.sql`, embedded SQL, or
+              DB-backed backend flows; reasoning-only SQL validation never
               satisfies this gate
 e2e           Playwright user-flow specs (post-MVP)
 build         next build (production)

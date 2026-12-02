@@ -55,21 +55,22 @@ priorities or decisions.
 ## Testing
 
 - NEVER write unit tests after you write code.
-- The single exception is the component-contract family `web/tests/components/**`
-  (rendered-component regressions, BRAWUKA-716/719): it runs via
-  `npm run test:unit` (`vitest run tests/components`) as a blocking
-  `application-static` step in CI. Do not add `*.test.*` files anywhere else
-  outside `web/tests/integration/**`, `web/tests/devops/**`, and
-  `web/tests/db-helpers.test.ts`.
-- Highly prefer E2E tests as the sole testing mechanism. Use them to verify
-  complex features work. At the end of E2E tests, produce a verifiable and
-  repeatable artifact.
+- In `web/`, the single unit-test exception is the component-contract family
+  `web/tests/components/**` (rendered-component regressions, BRAWUKA-716/719):
+  it runs via `npm run test:unit` (`vitest run tests/components`) as a blocking
+  `application-static` step in CI. Do not add `*.test.*` files in `web/` outside
+  `web/tests/components/**` and `web/tests/devops/**`.
+- Highly prefer E2E and real-DB integration tests over mocked unit tests. Use
+  them to verify complex features work. At the end of E2E tests, produce a
+  verifiable and repeatable artifact.
 - If you must test a system in isolation, FIRST write all the ways it could
   fail, THEN write the code.
-- Backend verification lives in the real-Postgres / real-HTTP integration
-  suites (`web/tests/integration/**`, `web/tests/devops/**`,
-  `web/tests/db-helpers.test.ts`) — these are server-side E2E, not unit tests.
-  Browser E2E lives in `web/scripts/e2e-smoke.mjs` (`npm run test:e2e`).
+- Backend verification lives in the Go real-Postgres / real-HTTP integration
+  suites (`api-service/tests/integration/**`, run via `make -C api-service itest`
+  and `make -C api-service itest-cover`) and infra/devops contract suites
+  (`web/tests/devops/**`, run via `npm --prefix web run test:devops`) — these
+  are server-side E2E, not unit tests. Browser E2E lives in
+  `web/scripts/e2e-smoke.mjs` (`npm run test:e2e`).
 
 ## Secret scanning
 

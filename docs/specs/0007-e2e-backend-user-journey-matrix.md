@@ -15,7 +15,9 @@ retirement in `## Stable decisions` §8.
 
 ### 1. Suite location and gate
 
-- Service-layer suites: Path 1–3 core journey runs in `web/tests/integration/user-journey-discovery-creation.integration.test.ts` (BRAWUKA-143); Path 4–6 social/lifecycle runs in `web/tests/integration/user-journey-social-lifecycle.integration.test.ts` (BRAWUKA-144). The monolithic prototype `user-journey.integration.test.ts` was safely retired in Stage 3 (BRAWUKA-150 / spec 0008 §12) as pure duplication of the two split suites and the 5 HTTP suites.
+> **Post-ADR-0012 note (2026-12-02):** Following Go `api-service/` extraction and Phase 2 cutover (Epic #838), the active real-PostGIS proving suites for these journeys live in `api-service/tests/integration/` (scenarios `S0`–`S7`, run via `make -C api-service itest` and `make -C api-service itest-cover` in `api-service-gate`). Historical TypeScript paths below (`web/tests/integration/*`) are retired and retained only as journey-contract history.
+
+- Service-layer suites (historical): Path 1–3 core journey ran in `user-journey-discovery-creation.integration.test.ts` (BRAWUKA-143); Path 4–6 social/lifecycle ran in `user-journey-social-lifecycle.integration.test.ts` (BRAWUKA-144). The monolithic prototype `user-journey.integration.test.ts` was safely retired in Stage 3 (BRAWUKA-150 / spec 0008 §12) as pure duplication of the two split suites and the 5 HTTP suites.
 - Runs under the real-DB gate only (`RUN_INTEGRATION=1`), provisioned per
   run via `web/tests/helpers/db.ts` (`provisionTestDatabase` + template
   clone), same as `db.integration.test.ts`. Skipped otherwise so

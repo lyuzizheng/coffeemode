@@ -29,6 +29,8 @@
 
 ### §1 模块边界与职责
 
+> **Post-ADR-0012 架构说明（2026-12-02，Epic #838）：** 后端产品 API 与 Postgres/PostGIS 持久层已迁移至独立 Go 服务 `api-service/`，实行严格单向分层 `handler -> service -> dal -> db`（`integration/` 仅可被 `service/` 调用，由 `api-service/scripts/lint-comprehensive.sh` 与 `.golangci.yml` 自动拦截，详见 `api-service/docs/ARCHITECTURE.md` 与 `.agents/rules/go-backend.md`）；`api-service/` 同样遵守本规范 §3 的单文件 400 行硬上限与单函数 80 行上限。`web/` 收敛为薄 Next.js 前端（UI、SSR 与 `/api/auth/[...all]` 透传），通过 ESLint 规则 `web-runtime-no-pg` 禁止任何运行时 `pg` 导入。下表保留原有 `web/` 层级职责划分作为边界规范参考。
+
 `web/` 内有效层（与 0001 一致，0001 未定的 `lib/` 内部分家由本规范拍板）：
 
 | 层 | 物理位置 | 拥有 | MUST NOT 含有 |

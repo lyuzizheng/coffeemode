@@ -5,6 +5,13 @@ success/failure semantics â€” 2xx success, 4xx caller error, 5xx server error â€
 with a stable machine-readable `code` on top. No `200 + error-in-body`, no
 custom HTTP status ranges.
 
+> **Post-ADR-0012 enforcement note (2026-12-02, Epic #827 & #838):** This error
+> envelope (`{ "error", "message", "details", "request_id" }`), error-code
+> registry, status sanitization, and structured request logging are now enforced
+> by Go `api-service/common/errs`, `api-service/common/response`, and Hertz
+> middleware (`api-service/middleware/`) with 1:1 parity against
+> `web/shared/errors.ts`.
+
 ## Goal
 
 One error contract across the Next.js app and both Cloudflare Workers

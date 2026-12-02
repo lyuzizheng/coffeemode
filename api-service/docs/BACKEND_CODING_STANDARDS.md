@@ -8,7 +8,7 @@ Treat lint and review findings in this order:
 
 1. Correctness, data safety, and concurrency hygiene (`-race`, row locking, transactions)
 2. Architecture boundaries and Spec 0011 API contract parity
-3. Maintainability and local readability (`funlen <= 80`, `gocyclo <= 15`, `gocognit <= 20`)
+3. Maintainability and local readability (production `.go` files `<= 400` lines, `funlen <= 80`, `gocyclo <= 15`, `gocognit <= 20`)
 4. Formatting and cosmetic style (`goimports -local coffeemode-api`, `gofmt -s`)
 
 Never bypass a failing gate or silence a real bug with `//nolint`; fix the root cause. When a narrowly scoped `//nolint:<linter>` is genuinely warranted, include a concrete inline justification.
@@ -35,11 +35,12 @@ Never scatter raw enum string literals across handlers or services.
 ## Error Handling (`common/errs` + `util/dbutil`)
 
 - **`common/errs`** is the single API error vocabulary matching `web/shared/errors.ts` 1:1.
-- **`util/dbutil`** wraps all database errors so SQL details are logged internally and never leaked to clients:
+- **`util/dbutil`** wraps all database errors so SQL details are logged internally and never leaked to clients, and provides shared `pgtype` conversion helpers (`util/dbutil/pgtype.go`: `ParsePgUUID`, `ParsePgUUIDOptional`, `IsUniqueViolation`, etc.):
   - `dbutil.Wrap(ctx, "Op.Step", err)` -> `errs.ErrDatabase`
   - `dbutil.WrapWithResult(ctx, "Op.Step", val, err)` -> `(val, nil)` or `(zero, errs.ErrDatabase)`
   - `dbutil.WrapNotFound(ctx, "Op.Step", val, err)` -> `(val, found, err)` distinguishing `pgx.ErrNoRows`
   - `dbutil.WrapWithNotFoundError(ctx, "Op.Step", "cafe", val, err)` -> `errs.NewNotFoundError("cafe")` on `pgx.ErrNoRows`
+- **`util/validation`** centralizes shared input validation (including `util/validation/checkin.go` for check-in scores, timestamps, `max_stay`, and photo arrays) so handlers and services never duplicate parsing rules.
 - Preserve error identity when adding context (`fmt.Errorf("load cafe: %w", err)`) and use static sentinel errors for reusable helper validation failures (`err113`).
 - Never classify errors by matching substrings in handlers; return typed `*errs.APIError` from services and let `handler.MapServiceError` / wrapper helpers map them.
 

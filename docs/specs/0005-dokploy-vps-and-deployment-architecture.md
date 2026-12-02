@@ -66,11 +66,11 @@ Accepted (2026-09-04 — BRAWUKA-50 architecture and deployment specification; r
    deployments are orchestrated via `deploy/dokploy/deploy-release.sh` (which delegates to
    the DevOps lifecycle suite in `scripts/devops/` per `docs/devops/LIFECYCLE.md`):
    - Step 1: Pre-migration database backup (`deploy/dokploy/backup-postgres.sh`)
-   - Step 2: Database schema migration execution (`npm run db:migrate`)
+   - Step 2: Database schema migration execution (`go -C api-service run ./cmd/migrate`, applying `api-service/db/migrations/*.up.sql`)
    - Step 3: Deployment trigger (Dokploy webhook or compose pull/up)
    - Auth image: published by `.github/workflows/auth-image.yml`; set
      `AUTH_IMAGE` in the auth Compose project environment and apply it after the
-     web migration step, never before it. The first-cutover operator must also
+     schema migration step, never before it. The first-cutover operator must also
      pass the same digest to the release pipeline (`--auth-image` or exported
      `AUTH_IMAGE`): the pipeline cannot read the auth project environment.
      `upgrade-*.sh` recreates the auth container when the digest differs and
@@ -80,11 +80,12 @@ Accepted (2026-09-04 — BRAWUKA-50 architecture and deployment specification; r
      when that boundary predates the auth container
    - Step 4: Post-deployment automated smoke test (`deploy/dokploy/smoke-test.sh`)
 
-   Since BRAWUKA-690 the web image entrypoint (`web/docker-entrypoint.sh`) additionally
-   runs `web/scripts/migrate.mjs` on every container start against the container's own
-   `DATABASE_URL`, before the server accepts traffic (fail-closed: migration failure
-   blocks the start). Step 2 keeps its place for the pre-deploy backup ordering, but a
-   deploy that skips the script can no longer produce schema drift.
+   Post-ADR-0012, `api-service` owns the single-source-of-truth SQL migrations
+   (`api-service/db/migrations/*.up.sql`), applied via `api-service/cmd/migrate`
+   or on `api-service` container start when `RUN_MIGRATIONS_ON_BOOT=true`
+   (fail-closed: migration failure blocks the start). Step 2 keeps its place for
+   the pre-deploy backup ordering, and `web/` is a thin frontend with zero
+   runtime `pg` imports.
 
 5. Lean CI/CD & Zero External SaaS Overhead:
    In strict accordance with the Founder Manifesto (Spec 0000, Principle 5: Extreme
@@ -243,12 +244,12 @@ spec 0010 §1. The table below covers the deployed staging/production edge only.
                      │                                                 │
                      ▼                                                 ▼
           deploy-release.sh staging                         deploy-release.sh prod
-  ┌───────────────────────────────────────┐           ┌───────────────────────────────────────┐
-  │ 1. backup-postgres.sh staging         │           │ 1. backup-postgres.sh prod            │
-  │ 2. npm run db:migrate (repo checkout) │           │ 2. npm run db:migrate (repo checkout) │
-  │ 3. Dokploy webhook / compose + poll   │           │ 3. Dokploy webhook / compose + poll   │
-  │ 4. smoke-test.sh staging              │           │ 4. smoke-test.sh prod                 │
-  └───────────────────────────────────────┘           └───────────────────────────────────────┘
+  ┌─────────────────────────────────────────┐           ┌─────────────────────────────────────────┐
+  │ 1. backup-postgres.sh staging           │           │ 1. backup-postgres.sh prod              │
+  │ 2. api-service/cmd/migrate (migrations) │           │ 2. api-service/cmd/migrate (migrations) │
+  │ 3. Dokploy webhook / compose + poll     │           │ 3. Dokploy webhook / compose + poll     │
+  │ 4. smoke-test.sh staging                │           │ 4. smoke-test.sh prod                   │
+  └─────────────────────────────────────────┘           └─────────────────────────────────────────┘
 ```
 
 1. **Staging Continuous Deployment Flow**:

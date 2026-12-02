@@ -5,16 +5,21 @@ remain in `docs/specs/`; this file owns coding procedure and style only.
 
 ## Stack boundaries
 
-- Active application code is in `web/` (Next.js 16, HeroUI v3, Tailwind v4,
-  next-intl, Postgres, standalone Better Auth) and `api-service/` (standalone
-  Go Hertz API backend; see `.agents/rules/go-backend.md` and
-  `docs/adr/0012-go-api-backend-extraction.md`).
-- `poi-service/` and `image-service/` are Cloudflare Workers.
+- Active application code is split across:
+  - `web/` — thin Next.js 16 frontend (UI, SSR, HeroUI v3, Tailwind v4,
+    next-intl, and `/api/auth/[...all]` passthrough to `auth-service/`; zero
+    runtime `pg` imports).
+  - `api-service/` — standalone Go Hertz API backend owning all product
+    `/api/*` endpoints, Postgres/PostGIS queries & migrations, R2/WebP uploads,
+    POI client, and rate limiting (see `.agents/rules/go-backend.md` and
+    `docs/adr/0012-go-api-backend-extraction.md`).
+  - `auth-service/` — standalone Better Auth service (`docs/adr/0011-standalone-better-auth.md`).
+  - `poi-service/` and `image-service/` — Cloudflare Workers.
 - Do not introduce Shadcn, Radix, or Material. Follow
   `docs/specs/0002-design-system.md`.
-- Clients call same-origin `/api/*` endpoints (served by Next.js route handlers
-  or proxied to `api-service/` via `API_SERVICE_URL`); they never connect to
-  Postgres directly.
+- Clients call same-origin `/api/*` endpoints (product APIs proxied to
+  `api-service/` via `API_SERVICE_URL`; auth proxied to `auth-service/` via
+  `web/app/api/auth/[...all]/route.ts`); they never connect to Postgres directly.
 
 ## Style
 
@@ -46,15 +51,19 @@ this file mirrors them and MUST NOT fork them — change numbers only via the 00
 - New abstractions name the pattern (Factory / Strategy / Adapter / Facade / DI)
   plus the rejected alternative; one call site is rejected unless the 2nd
   implementation is named (0009 §6). ❌ wrapping a single call in a class "for DI".
-- One layer, one job: no SQL in `app/api`, no `lib/db` imports in `components`,
-  no validation/projection living in `lib/db` (0009 §§1–2).
-  ❌ putting request parsing next to a SQL query because "it is just a few lines".
+- One layer, one job: no runtime `pg` imports in `web/` (`web-runtime-no-pg`),
+  no business/DB logic in `web/components`, and strict `handler -> service -> dal -> db`
+  layering in `api-service/` (0009 §§1–2).
+  ❌ importing `pg` in a Next.js page or putting SQL in a Go handler.
 
-## Route handlers
+## Route handlers & API endpoints
 
-- Keep `web/app/api/*` controllers thin; put business behavior in `web/lib/*`.
-- Enforce a rate limit bucket on every route handler (`app/api/*/route.ts`) defined in `web/config/rate-limits.yaml` via `checkRateLimit` or `rateLimiter.check` (DG74).
-- Return the existing JSON error shape and status conventions.
+- All product `/api/*` endpoints live in Go `api-service/` (`handler -> service -> dal`)
+  and follow `.agents/rules/go-backend.md` (typed `*errs.APIError`, Spec 0011 flat
+  JSON error envelope, rate-limit middleware configured from
+  `web/config/rate-limits.yaml`).
+- `web/app/api/` contains only the thin `/api/auth/[...all]` passthrough to
+  `auth-service/`; do not add new product API route handlers in `web/`.
 - Handle expected failures with early returns. Log unexpected failures safely and
   return 500 without exposing upstream bodies or secrets.
 - Update the owning spec when a public route contract changes.

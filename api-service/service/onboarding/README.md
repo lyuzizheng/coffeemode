@@ -1,6 +1,6 @@
 # service/onboarding
 
-Implements first-visit geolocation city resolution (`POST /api/onboarding/locate`), matching `web/lib/onboarding.ts` and `web/app/api/onboarding/locate/route.ts`.
+Implements first-visit geolocation city resolution (`POST /api/onboarding/locate`), using shared city boundaries (`util/cities`) and updating the user's preferred city.
 
 ## Responsibilities
 - **Locate (`Locate`)**: Validates WGS-84 coordinates, resolves to the nearest launch city inside `onboarding.cityCoverageKm` or derives an `rt-<zone>` runtime city via offline timezone boundaries (`util/cities.ResolveLocatedCity`).

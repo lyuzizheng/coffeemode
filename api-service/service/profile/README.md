@@ -1,6 +1,6 @@
 # service/profile
 
-Implements user profile reads/updates, paginated visit & check-in lists, opt-in public identity handles, GDPR data export, and atomic account deletion (`/api/profile*`), matching `web/lib/db/profile/*` and `web/lib/db/identity.ts`.
+Implements user profile reads/updates, paginated visit & check-in lists, opt-in public identity handles, GDPR data export, and atomic account deletion (`/api/profile*`).
 
 ## Responsibilities
 - **Profile read/patch (`GetProfile`, `UpdateProfile`, `MarkOnboarded`)**: Returns `{ profile, stats }` (`404 profile_not_found` when absent). On `PATCH /api/profile`, non-launch `currentCity` values are always re-derived from coordinates on the server (`cities.ResolveLocatedCity`), and `currentCityName` is cleared for launch cities or unresolvable coordinates.

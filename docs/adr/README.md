@@ -23,3 +23,4 @@ Every ADR must have a `## Status` heading with one of: `Proposed`, `Accepted`, `
 | [0009-edge-forwarded-proto-trust.md](./0009-edge-forwarded-proto-trust.md) | Edge header trust — `x-forwarded-proto` | Accepted |
 | [0010-self-hosted-postgres-supabase-auth.md](./0010-self-hosted-postgres-supabase-auth.md) | Application data on Dokploy Postgres, Supabase Auth retained | Superseded in part by 0011 |
 | [0011-standalone-better-auth.md](./0011-standalone-better-auth.md) | Standalone Better Auth container, Supabase Auth retired | Accepted |
+| [0012-go-api-backend-extraction.md](./0012-go-api-backend-extraction.md) | Standalone Go API backend extraction (`api-service/`) | Accepted |

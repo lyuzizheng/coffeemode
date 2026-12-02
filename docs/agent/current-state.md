@@ -27,6 +27,13 @@ The design-grill program is COMPLETE (2026-08-23): all seven map-independent UI 
   44px hit areas, and skeleton geometry, and codified the rules in spec 0002
   §Spacing and radius. Design artifacts in `docs/design/` were harmonized to
   shipped code (see `docs/design/README.md` §Harmonization notes).
+- Epic #827 / ADR-0012: Standalone Go API backend (`api-service/`, Cloudwego
+  Hertz + `bytedance/sonic` + `pgx/v5` + `sqlc`) implements the full product
+  `/api/*` surface with Spec 0011 error parity, real-PostGIS black-box
+  integration suite (`api-service/tests/integration/`, S0–S6), and opt-in
+  same-origin cutover via `API_SERVICE_URL` in `web/next.config.ts` (keeping
+  `/api/auth/*` on `auth-service/`). Legacy `web/app/api/*` handlers remain
+  intact until staging/production soak completes.
 - BRAWUKA-1082 / ADR-0011: Supabase Auth is retired. Staging and production
   each run a standalone Better Auth container on the same origin under
   `/api/auth/*`; `auth_*` rows live in the environment Postgres with the same
@@ -47,6 +54,9 @@ The design-grill program is COMPLETE (2026-08-23): all seven map-independent UI 
 
 ```text
 web/                     Next.js 16 + HeroUI v3 + Tailwind v4 + next-intl (the app)
+api-service/             Standalone Go API backend (Hertz + sonic + pgx/v5 + sqlc, ADR-0012):
+                         full product /api/* surface, pure-Go WebP processor, Spec 0011
+                         errors, and real-PostGIS black-box integration suite (S0–S6)
 web/db/migrations/       0001_init.sql — core schema (spec 0001);
                          0002_checkins_and_indexes.sql, 0003_rate_limits.sql,
                          0004_checkin_likes_trigger.sql, 0005_cafe_timezone.sql,

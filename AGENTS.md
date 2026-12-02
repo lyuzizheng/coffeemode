@@ -30,8 +30,12 @@ priorities or decisions.
   composes them, never embeds or duplicates them. No duplicated logic, no
   cross-feature coupling — the repo is expected to grow large (DG91).
 - Product parameters (thresholds, TTLs, caps, limits) live in typed config
-  files under `web/config/`, read through helpers — never hardcoded or
-  scattered through feature code (DG107).
+  files under `web/config/`, read through helpers (and loaded by
+  `api-service/config/product.go` in Go) — never hardcoded or scattered through
+  feature code (DG107).
+- Go backend work under `api-service/` follows `.agents/rules/go-backend.md` and
+  `api-service/docs/ARCHITECTURE.md`, gated by `make -C api-service ci` (plus
+  `make -C api-service itest` for SQL/DB changes).
 - Never bypass a failing gate; fix the root cause.
 - One production-code writer per change. Reviewers do not author the patch;
   who holds the review gate when the designated reviewer agent is unavailable

@@ -6,11 +6,15 @@ remain in `docs/specs/`; this file owns coding procedure and style only.
 ## Stack boundaries
 
 - Active application code is in `web/` (Next.js 16, HeroUI v3, Tailwind v4,
-  next-intl, Postgres, standalone Better Auth).
+  next-intl, Postgres, standalone Better Auth) and `api-service/` (standalone
+  Go Hertz API backend; see `.agents/rules/go-backend.md` and
+  `docs/adr/0012-go-api-backend-extraction.md`).
 - `poi-service/` and `image-service/` are Cloudflare Workers.
 - Do not introduce Shadcn, Radix, or Material. Follow
   `docs/specs/0002-design-system.md`.
-- Clients call Next.js route handlers; they never connect to Postgres directly.
+- Clients call same-origin `/api/*` endpoints (served by Next.js route handlers
+  or proxied to `api-service/` via `API_SERVICE_URL`); they never connect to
+  Postgres directly.
 
 ## Style
 

@@ -11,7 +11,7 @@ Read only what the task needs:
 1. `AGENTS.md`
 2. `docs/STRUCTURE.md`
 3. `docs/agent/current-state.md`
-4. `.agents/rules/coding.md` before editing code
+4. `.agents/rules/coding.md` before editing `web/` code, and `.agents/rules/go-backend.md` before editing `api-service/` code
 5. `.agents/rules/issues.md` for issue intake or issue-driven work
 6. task-relevant specs and accepted ADRs
 7. the workflow selected by `.agents/ROUTER.md`

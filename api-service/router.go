@@ -53,15 +53,21 @@ func registerSystemRoutes(api *route.RouterGroup) {
 	)
 	api.GET(
 		"/config",
-		middleware.RateLimitMiddleware("runtime-config", middleware.WithIPOnly()),
+		middleware.RateLimitMiddleware("runtime-config", middleware.WithIPOnly(), middleware.WithBypassUnknownClients()),
 		handlercore.WrapCustomHandler(handlersystem.Config),
 	)
 	// Intentionally mounted without BetaGateMiddleware because /api/session reports beta status.
+	// Bypass container-internal callers (anon:unknown) so thin-SSR proxy/layout session checks never self-DoS.
 	api.GET(
 		"/session",
 		middleware.OptionalAuthMiddleware(),
-		middleware.RateLimitMiddleware("profile-read", middleware.WithIPOnly()),
+		middleware.RateLimitMiddleware("health", middleware.WithIPOnly(), middleware.WithBypassUnknownClients()),
 		handlercore.WrapCustomHandler(handlersystem.Session),
+	)
+	api.DELETE(
+		"/session",
+		middleware.RateLimitMiddleware("profile-write", middleware.WithIPOnly()),
+		handlercore.WrapCustomHandler(handlersystem.DeleteSession),
 	)
 }
 

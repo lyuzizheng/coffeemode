@@ -59,3 +59,8 @@ type SessionResponse struct {
 	BetaAllowed bool         `json:"beta_allowed"`
 	BetaReason  string       `json:"beta_reason"`
 }
+
+// SessionDeleteResponse is returned by DELETE /api/session.
+type SessionDeleteResponse struct {
+	OK bool `json:"ok"`
+}

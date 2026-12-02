@@ -62,3 +62,21 @@ func Session(ctx context.Context, c *app.RequestContext, _ *EmptyRequest) (*dto.
 	}
 	return resp, nil
 }
+
+// DeleteSession handles DELETE /api/session as the fallback local session revocation
+// path when auth-service is unreachable during sign-out.
+func DeleteSession(ctx context.Context, c *app.RequestContext, _ *EmptyRequest) (*dto.SessionDeleteResponse, error) {
+	svc := resolveAuthService()
+	if svc == nil {
+		return nil, errs.ErrInternal
+	}
+	if rawToken := middleware.ExtractSessionCookie(c); rawToken != "" {
+		if err := svc.DeleteSession(ctx, rawToken); err != nil {
+			return nil, err
+		}
+	}
+	c.Header("Cache-Control", "no-store, private")
+	c.Header("Vary", "Cookie")
+	middleware.ExpireSessionCookies(c)
+	return &dto.SessionDeleteResponse{OK: true}, nil
+}

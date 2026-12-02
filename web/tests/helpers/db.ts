@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { applyMigrations } from "../../scripts/lib/apply-migrations.mjs";
 import {
   assertSafeSeedTarget,
   DEFAULT_DB_URL,
@@ -16,11 +14,6 @@ export interface TestDatabaseContext {
   dbClient: pg.Client;
   previousDatabaseUrl: string | undefined;
 }
-
-const API_MIGRATIONS_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../../api-service/db/migrations",
-);
 
 export async function setupTestDatabase(
   prefix: string,
@@ -215,28 +208,10 @@ export async function provisionTestDatabase(
 
 /** Apply canonical `api-service/db/migrations/*.up.sql` files directly. */
 export async function runMigrations(url: string): Promise<void> {
-  const files = readdirSync(API_MIGRATIONS_DIR)
-    .filter((f) => f.endsWith(".up.sql"))
-    .sort();
   const client = new pg.Client({ connectionString: url });
   await client.connect();
   try {
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS _test_applied_migrations (
-        name TEXT PRIMARY KEY,
-        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      )
-    `);
-    const { rows } = await client.query<{ name: string }>(
-      "SELECT name FROM _test_applied_migrations",
-    );
-    const applied = new Set(rows.map((r) => r.name));
-    for (const file of files) {
-      if (applied.has(file)) continue;
-      const sql = readFileSync(path.join(API_MIGRATIONS_DIR, file), "utf8");
-      await client.query(sql);
-      await client.query("INSERT INTO _test_applied_migrations (name) VALUES ($1)", [file]);
-    }
+    await applyMigrations(client);
   } finally {
     await client.end();
   }

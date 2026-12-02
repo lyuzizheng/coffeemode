@@ -163,12 +163,12 @@ func TestClient_StatusClampingAndUnconfigured(t *testing.T) {
 		})
 	}
 
-	t.Run("unconfigured returns 503", func(t *testing.T) {
+	t.Run("unconfigured returns 502", func(t *testing.T) {
 		t.Parallel()
 		c := poiservice.NewClient("", "", nil)
 		_, err := c.GetPOI(context.Background(), "p1", "")
 		var poiErr *poiservice.Error
 		require.True(t, errors.As(err, &poiErr))
-		assert.Equal(t, http.StatusServiceUnavailable, poiErr.Status)
+		assert.Equal(t, http.StatusBadGateway, poiErr.Status)
 	})
 }

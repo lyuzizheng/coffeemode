@@ -3,7 +3,7 @@
  * Provides deterministic user, cafe, and check-in records with idempotent seeding and self-cleaning teardown.
  */
 import pg from "pg";
-import { applyMigrations } from "../migrate.mjs";
+import { applyMigrations } from "./apply-migrations.mjs";
 import { assertSafeSeedTarget, databaseNameFromUrl } from "./test-db-policy.mjs";
 
 export const E2E_USER_ID = "e2e00000-0000-4000-a000-000000000001";

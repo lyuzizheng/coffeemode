@@ -2,6 +2,7 @@
 
 import { cookies, headers } from "next/headers";
 
+import { apiFetch } from "@/lib/api-client";
 import { logError } from "@/lib/observability/server-log";
 import {
   getConfiguredOrigin,
@@ -53,6 +54,7 @@ export async function signOut(
     const protoHost = getProtoHost(requestHeaders);
     return protoHost && isAllowedOrigin(protoHost) ? protoHost : null;
   })();
+  let revoked = false;
   try {
     const response = await callAuthService("/api/auth/sign-out", {
       method: "POST",
@@ -64,6 +66,7 @@ export async function signOut(
     });
     if (response.ok) {
       forwardSetCookies(response, cookieStore);
+      revoked = true;
     } else {
       logError({ route: "auth signOut", error: `auth service ${response.status}` });
     }
@@ -71,6 +74,17 @@ export async function signOut(
     // Sign-out must never depend on the auth service being reachable: clear
     // the browser cookies below so the user is not stranded in a signed-in UI.
     logError({ route: "auth signOut fallback", error });
+  }
+
+  if (!revoked && requestHeaders.get("cookie")) {
+    try {
+      await apiFetch("/api/session", {
+        method: "DELETE",
+        requestHeaders,
+      });
+    } catch (error) {
+      logError({ route: "auth signOut api-service fallback", error });
+    }
   }
 
   // The browser must not keep a session cookie whatever the service copy did.

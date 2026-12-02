@@ -46,7 +46,24 @@ func TestS1_AuthBetaOriginAndRateLimit(t *testing.T) {
 			t.Fatalf("SeedExpiredSession: %v", err)
 		}
 		expResp, expBody := h.DoWithCookie(t, http.MethodGet, "/api/profile", expired.CookieHeader, nil, nil)
-		RequireStatus(t, expResp, expBody, http.StatusUnauthorized)
+		RequireErrorEnvelope(t, expResp, expBody, http.StatusUnauthorized, "unauthorized")
+
+		// Spec 0011 canonical error envelopes across 400 / 404 / 422.
+		badUUIDResp, badUUIDBody := h.DoJSON(t, http.MethodGet, "/api/cafes/not-a-uuid", nil, nil)
+		RequireErrorEnvelope(t, badUUIDResp, badUUIDBody, http.StatusBadRequest, "invalid_request")
+
+		missingResp, missingBody := h.DoJSON(t, http.MethodGet, "/api/cafes/11111111-1111-4111-8111-111111111111", nil, nil)
+		RequireErrorEnvelope(t, missingResp, missingBody, http.StatusNotFound, "not_found")
+
+		badNameResp, badNameBody := h.DoWithCookie(
+			t,
+			http.MethodPatch,
+			"/api/profile",
+			user.CookieHeader,
+			map[string]any{"displayName": 12345},
+			nil,
+		)
+		RequireErrorEnvelope(t, badNameResp, badNameBody, http.StatusUnprocessableEntity, "invalid_display_name")
 
 		var remaining int
 		if err := h.DB.QueryRowContext(
@@ -86,11 +103,7 @@ func TestS1_AuthBetaOriginAndRateLimit(t *testing.T) {
 			map[string]any{"display_name": "Evil"},
 			map[string]string{"Origin": "https://evil.example.com"},
 		)
-		RequireStatus(t, resp, body, http.StatusForbidden)
-		errMap := DecodeMap(t, body)
-		if errMap["error"] != "forbidden_origin" {
-			t.Fatalf("expected error=forbidden_origin, got %v", errMap)
-		}
+		RequireErrorEnvelope(t, resp, body, http.StatusForbidden, "forbidden_origin")
 	})
 
 	t.Run("beta_gate_enforces_401_anon_and_403_with_expired_cookies", func(t *testing.T) {
@@ -248,13 +261,9 @@ health:
 		}
 
 		resp, body := h.DoJSON(t, http.MethodGet, "/api/heartbeat", nil, ipHdr)
-		RequireStatus(t, resp, body, http.StatusTooManyRequests)
+		RequireErrorEnvelope(t, resp, body, http.StatusTooManyRequests, "rate_limited")
 		if ra := resp.Header.Get("Retry-After"); ra == "" {
 			t.Fatalf("expected Retry-After header on 429 response")
-		}
-		errMap := DecodeMap(t, body)
-		if errMap["error"] != "rate_limited" {
-			t.Fatalf("expected error=rate_limited, got %v", errMap)
 		}
 	})
 }

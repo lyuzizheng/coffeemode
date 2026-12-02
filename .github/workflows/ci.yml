@@ -526,6 +526,20 @@ jobs:
     needs: changes
     if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+        env:
+          POSTGRES_USER: coffeemode
+          POSTGRES_PASSWORD: coffeemode
+          POSTGRES_DB: coffeemode
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U coffeemode -d coffeemode"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
 
@@ -536,6 +550,11 @@ jobs:
 
       - name: Go API CI (format, lint, convention checks, build, race tests)
         run: make -C api-service ci
+
+      - name: Go API integration tests (real PostGIS)
+        env:
+          TEST_DATABASE_URL: postgres://coffeemode:coffeemode@127.0.0.1:5432/coffeemode?sslmode=disable
+        run: make -C api-service itest
 
   image-service-gate:
     needs: changes

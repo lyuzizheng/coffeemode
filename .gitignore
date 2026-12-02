@@ -44,3 +44,6 @@ database-data/
 # esbuild output of the nightly recompute entry (BRAWUKA-664); rebuilt by
 # `npm run build` / on demand by scripts/recompute-work-stats.mjs.
 web/scripts/dist/
+
+# Go api-service build & GOCOVERDIR artifacts
+api-service/output/

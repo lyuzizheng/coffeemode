@@ -175,6 +175,12 @@ func acquireCreateLocksAndVerifyCafe(
 	if err := txRepo.AcquireCreateCheckInLock(ctx, userID, cafeID); err != nil {
 		return err
 	}
+	// Lock the parent cafe row FOR UPDATE before inserting into checkins so
+	// concurrent check-ins from distinct users cannot deadlock upgrading
+	// Postgres's implicit FK FOR KEY SHARE lock to FOR UPDATE in work_stats.
+	if err := txRepo.LockCafeForUpdate(ctx, cafeID); err != nil {
+		return err
+	}
 	exists, err := txRepo.CafeExists(ctx, cafeID, userID)
 	if err != nil {
 		return err

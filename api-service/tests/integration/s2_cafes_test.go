@@ -75,13 +75,110 @@ func TestS2_CafesLifecycle(t *testing.T) {
 		t.Fatalf("POST /api/cafes: missing ids %+v", created)
 	}
 
-	// Duplicate google_place_id -> 409 cafe_exists.
+	// Duplicate google_place_id -> 409 cafe_exists (Spec 0011 envelope).
 	dupResp, dupBody := h.DoWithCookie(t, http.MethodPost, "/api/cafes", owner.CookieHeader, createBody, nil)
-	RequireStatus(t, dupResp, dupBody, http.StatusConflict)
-	dupErr := DecodeMap(t, dupBody)
-	if dupErr["error"] != "cafe_exists" {
-		t.Fatalf("duplicate google_place_id: want error=cafe_exists, got %v", dupErr)
-	}
+	RequireErrorEnvelope(t, dupResp, dupBody, http.StatusConflict, "cafe_exists")
+
+	// Edge cases: invalid UUID, out-of-range lat/lng/radius, unverified place_id, proximity >5km, missing scores.
+	t.Run("validation_and_ownership_edges", func(t *testing.T) {
+		edger, err := h.SeedUserSession(ctx, "edger@example.com", "Edge Tester", true)
+		if err != nil {
+			t.Fatalf("SeedUserSession(edger): %v", err)
+		}
+
+		badIDResp, badIDBody := h.DoJSON(t, http.MethodGet, "/api/cafes/not-a-uuid", nil, nil)
+		RequireErrorEnvelope(t, badIDResp, badIDBody, http.StatusBadRequest, "invalid_request")
+
+		badLatResp, badLatBody := h.DoJSON(t, http.MethodGet, "/api/cafes?lat=95&lng=139.7", nil, nil)
+		RequireErrorEnvelope(t, badLatResp, badLatBody, http.StatusBadRequest, "invalid_request")
+
+		badRadResp, badRadBody := h.DoJSON(t, http.MethodGet, "/api/cafes?lat=35.65&lng=139.7&radius_km=-5", nil, nil)
+		RequireErrorEnvelope(t, badRadResp, badRadBody, http.StatusBadRequest, "invalid_request")
+
+		unverifiedResp, unverifiedBody := h.DoWithCookie(
+			t,
+			http.MethodPost,
+			"/api/cafes",
+			edger.CookieHeader,
+			map[string]any{
+				"name":            "Ghost Place",
+				"lat":             35.6595,
+				"lng":             139.7004,
+				"google_place_id": "ChIJ_does_not_exist",
+				"checkin":         map[string]any{"scores": map[string]any{"wifi": 80, "overall": 80}, "max_stay": "2h", "note": "test"},
+			},
+			nil,
+		)
+		RequireErrorEnvelope(t, unverifiedResp, unverifiedBody, http.StatusBadRequest, "invalid_request")
+
+		// Proximity > 5km from verified ChIJ_shibuya_cafe_1 (35.6595, 139.7004).
+		farPlaceResp, farPlaceBody := h.DoWithCookie(
+			t,
+			http.MethodPost,
+			"/api/cafes",
+			edger.CookieHeader,
+			map[string]any{
+				"name":            "Too Far Cafe",
+				"lat":             35.8000,
+				"lng":             139.7004,
+				"google_place_id": "ChIJ_shibuya_cafe_1",
+				"checkin":         map[string]any{"scores": map[string]any{"wifi": 80, "overall": 80}, "max_stay": "2h", "note": "test"},
+			},
+			nil,
+		)
+		RequireErrorEnvelope(t, farPlaceResp, farPlaceBody, http.StatusBadRequest, "invalid_request")
+
+		// Missing checkin scores on POST /api/cafes -> 400.
+		noScoresResp, noScoresBody := h.DoWithCookie(
+			t,
+			http.MethodPost,
+			"/api/cafes",
+			edger.CookieHeader,
+			map[string]any{
+				"name":    "No Scores Cafe",
+				"lat":     35.6595,
+				"lng":     139.7004,
+				"checkin": map[string]any{"note": "forgot scores"},
+			},
+			nil,
+		)
+		RequireErrorEnvelope(t, noScoresResp, noScoresBody, http.StatusBadRequest, "invalid_request")
+
+		// Invalid visibility enum -> 400.
+		badVisResp, badVisBody := h.DoWithCookie(
+			t,
+			http.MethodPatch,
+			fmt.Sprintf("/api/cafes/%s/visibility", created.CafeID),
+			edger.CookieHeader,
+			map[string]any{"visibility": "secret"},
+			nil,
+		)
+		RequireErrorEnvelope(t, badVisResp, badVisBody, http.StatusBadRequest, "invalid_request")
+
+		// Non-owner PATCH /:id/visibility -> 403 forbidden.
+		nonOwnerVisResp, nonOwnerVisBody := h.DoWithCookie(
+			t,
+			http.MethodPatch,
+			fmt.Sprintf("/api/cafes/%s/visibility", created.CafeID),
+			other.CookieHeader,
+			map[string]any{"visibility": "private"},
+			nil,
+		)
+		RequireErrorEnvelope(t, nonOwnerVisResp, nonOwnerVisBody, http.StatusForbidden, "forbidden")
+
+		// Non-owner DELETE /:id -> 403 or 404.
+		nonOwnerDelResp, nonOwnerDelBody := h.DoWithCookie(
+			t,
+			http.MethodDelete,
+			"/api/cafes/"+created.CafeID,
+			other.CookieHeader,
+			nil,
+			nil,
+		)
+		if nonOwnerDelResp.StatusCode != http.StatusForbidden && nonOwnerDelResp.StatusCode != http.StatusNotFound {
+			t.Fatalf("non-owner DELETE cafe: want 403 or 404, got %d body=%s", nonOwnerDelResp.StatusCode, string(nonOwnerDelBody))
+		}
+	})
 
 	// Create a second cafe slightly farther away to verify PostGIS distance ordering.
 	photo2 := h.UploadTestPhoto(t, owner.CookieHeader)

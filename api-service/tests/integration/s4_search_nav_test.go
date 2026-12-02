@@ -147,6 +147,49 @@ func TestS4_SearchAndNavigations(t *testing.T) {
 		t.Fatalf("GET /api/search after cafe create: want >=3 results, got %d", len(s3.Results))
 	}
 
+	// Anonymous include_live=true is forced to stored_only (BRAWUKA-621).
+	anonLiveResp, anonLiveRaw := h.DoJSON(t, http.MethodGet, "/api/search?q=Aoyama&city=Tokyo&include_live=true", nil, nil)
+	RequireStatus(t, anonLiveResp, anonLiveRaw, http.StatusOK)
+	if mode := anonLiveResp.Header.Get("X-Search-Mode"); mode != "stored_only" {
+		t.Fatalf("anonymous include_live=true: want X-Search-Mode=stored_only, got %q", mode)
+	}
+
+	// good_first=true boosts highest-rated own cafe to the top.
+	gfResp, gfRaw := h.DoJSON(t, http.MethodGet, "/api/search?q=Aoyama&city=Tokyo&lat=35.6654&lng=139.7125&good_first=true", nil, nil)
+	RequireStatus(t, gfResp, gfRaw, http.StatusOK)
+	var gfOut dto.SearchResponse
+	DecodeJSON(t, gfRaw, &gfOut)
+	if len(gfOut.Results) < 2 || gfOut.Results[0].Type != "cafe" || gfOut.Results[0].Cafe == nil || gfOut.Results[0].Cafe.ID != createdCafe.CafeID {
+		t.Fatalf("good_first=true: expected highest-rated cafe %s first, got %+v", createdCafe.CafeID, gfOut.Results)
+	}
+
+	// POI upstream 5xx graceful degradation: own cafes still returned + warnings includes poi_unavailable.
+	h.POIStub.SetSearchError(http.StatusBadGateway)
+	degResp, degRaw := h.DoJSON(t, http.MethodGet, "/api/search?q=Aoyama&city=Tokyo&lat=35.6654&lng=139.7125&limit=5", nil, nil)
+	h.POIStub.SetSearchError(0)
+	RequireStatus(t, degResp, degRaw, http.StatusOK)
+	var degOut dto.SearchResponse
+	DecodeJSON(t, degRaw, &degOut)
+	if len(degOut.Results) < 2 {
+		t.Fatalf("POI 5xx degradation: expected own cafes still returned (>=2), got %d", len(degOut.Results))
+	}
+	hasPOIWarn := false
+	for _, w := range degOut.Warnings {
+		if w == "poi_unavailable" {
+			hasPOIWarn = true
+		}
+	}
+	if !hasPOIWarn {
+		t.Fatalf("POI 5xx degradation: expected warning=poi_unavailable, got %v", degOut.Warnings)
+	}
+
+	// Invalid search query params -> 400 invalid_request.
+	badLatResp, badLatRaw := h.DoJSON(t, http.MethodGet, "/api/search?lat=999&lng=139.7", nil, nil)
+	RequireErrorEnvelope(t, badLatResp, badLatRaw, http.StatusBadRequest, "invalid_request")
+
+	badCityResp, badCityRaw := h.DoJSON(t, http.MethodGet, "/api/search?city=Atlantis", nil, nil)
+	RequireErrorEnvelope(t, badCityResp, badCityRaw, http.StatusBadRequest, "invalid_request")
+
 	// 2. Navigations flow (use a visitor who hasn't checked into createdCafe yet):
 	visitor, err := h.SeedUserSession(ctx, "visitor@example.com", "Visitor", true)
 	if err != nil {
@@ -197,6 +240,27 @@ func TestS4_SearchAndNavigations(t *testing.T) {
 		t.Fatalf("GET /api/navigations/prompt: want nav %s, got %+v", recNav.ID, promptOut.Prompt)
 	}
 
+	//    - Invalid outcome -> 400 invalid_request; resolving another user's navigation -> 404.
+	badOutResp, badOutRaw := h.DoWithCookie(
+		t,
+		http.MethodPost,
+		fmt.Sprintf("/api/navigations/%s/resolve", recNav.ID),
+		visitor.CookieHeader,
+		map[string]any{"outcome": "teleport"},
+		nil,
+	)
+	RequireErrorEnvelope(t, badOutResp, badOutRaw, http.StatusBadRequest, "invalid_request")
+
+	otherResResp, otherResRaw := h.DoWithCookie(
+		t,
+		http.MethodPost,
+		fmt.Sprintf("/api/navigations/%s/resolve", recNav.ID),
+		user.CookieHeader,
+		map[string]any{"outcome": "visited"},
+		nil,
+	)
+	RequireErrorEnvelope(t, otherResResp, otherResRaw, http.StatusNotFound, "not_found")
+
 	//    - POST /api/navigations/:id/resolve -> visited resolves it; subsequent prompt is nil.
 	resResp, resRaw := h.DoWithCookie(
 		t,
@@ -219,5 +283,48 @@ func TestS4_SearchAndNavigations(t *testing.T) {
 	DecodeJSON(t, afterPromptRaw, &afterPrompt)
 	if afterPrompt.Prompt != nil {
 		t.Fatalf("expected nil prompt after resolve, got %+v", afterPrompt.Prompt)
+	}
+
+	//    - Navigation auto-resolve when user creates a check-in at that cafe.
+	nav2Resp, nav2Raw := h.DoWithCookie(
+		t,
+		http.MethodPost,
+		"/api/navigations",
+		visitor.CookieHeader,
+		map[string]any{"cafe_id": createdCafe.CafeID},
+		nil,
+	)
+	RequireStatus(t, nav2Resp, nav2Raw, http.StatusCreated)
+	var recNav2 dto.RecordedNavigation
+	DecodeJSON(t, nav2Raw, &recNav2)
+	if _, err := h.DB.ExecContext(
+		ctx,
+		`UPDATE navigations SET created_at = $1 WHERE id = $2`,
+		time.Now().UTC().Add(-25*time.Hour),
+		recNav2.ID,
+	); err != nil {
+		t.Fatalf("backdate navigation 2: %v", err)
+	}
+
+	ciAutoResp, ciAutoRaw := h.DoWithCookie(
+		t,
+		http.MethodPost,
+		"/api/checkins",
+		visitor.CookieHeader,
+		map[string]any{
+			"cafe_id": createdCafe.CafeID,
+			"scores":  map[string]any{"wifi": 92},
+			"note":    "Auto-resolves navigation",
+		},
+		nil,
+	)
+	RequireStatus(t, ciAutoResp, ciAutoRaw, http.StatusCreated)
+
+	autoPromptResp, autoPromptRaw := h.DoWithCookie(t, http.MethodGet, "/api/navigations/prompt", visitor.CookieHeader, nil, nil)
+	RequireStatus(t, autoPromptResp, autoPromptRaw, http.StatusOK)
+	var autoPrompt dto.NavPromptResponse
+	DecodeJSON(t, autoPromptRaw, &autoPrompt)
+	if autoPrompt.Prompt != nil {
+		t.Fatalf("expected navigation auto-resolved on check-in, still got prompt %+v", autoPrompt.Prompt)
 	}
 }

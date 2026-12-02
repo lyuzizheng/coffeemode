@@ -27,6 +27,7 @@ type POIStub struct {
 	ExternalStored          []poiservice.POI
 	SearchCallCount         int
 	LastSearchQuery         url.Values
+	SearchErrorStatus       int
 }
 
 // NewPOIStub starts a local httptest.Server emulating poi-service.
@@ -56,6 +57,14 @@ func (s *POIStub) Reset() {
 	s.ExternalStored = nil
 	s.SearchCallCount = 0
 	s.LastSearchQuery = nil
+	s.SearchErrorStatus = 0
+}
+
+// SetSearchError configures GET /poi/search to fail with status (0 restores 200 OK).
+func (s *POIStub) SetSearchError(status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.SearchErrorStatus = status
 }
 
 // SetPOI registers a POI returned by GET /poi/{place_id}.
@@ -113,8 +122,13 @@ func (s *POIStub) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.SearchCallCount++
 		s.LastSearchQuery = r.URL.Query()
+		errStatus := s.SearchErrorStatus
 		results := s.SearchResults
 		s.mu.Unlock()
+		if errStatus != 0 {
+			writeStubJSON(w, errStatus, map[string]string{"error": "poi_upstream_error"})
+			return
+		}
 		if results == nil {
 			results = []poiservice.POISearchHit{}
 		}

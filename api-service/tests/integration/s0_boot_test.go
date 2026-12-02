@@ -3,6 +3,10 @@
 package integration
 
 import (
+	"crypto/ecdsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"math/big"
 	"net/http"
 	"strings"
 	"testing"
@@ -88,5 +92,104 @@ func TestS0_Boot(t *testing.T) {
 		if len(out.Banners) != 1 || out.Banners[0].ID != "maint-1" || out.Banners[0].Kind != "maintenance" {
 			t.Fatalf("GET /api/config: unexpected banners %+v", out.Banners)
 		}
+		if out.MapKitConfigured {
+			t.Fatalf("GET /api/config: expected mapkit_configured=false when unconfigured")
+		}
 	})
+
+	t.Run("mapkit_token_unauth_and_unconfigured", func(t *testing.T) {
+		unauthResp, unauthBody := h.DoJSON(t, http.MethodGet, "/api/mapkit-token", nil, nil)
+		RequireErrorEnvelope(t, unauthResp, unauthBody, http.StatusUnauthorized, "unauthorized")
+
+		user, err := h.SeedUserSession(ctx, "mapkit-unconf@example.com", "MapKit User", true)
+		if err != nil {
+			t.Fatalf("SeedUserSession: %v", err)
+		}
+		resp, body := h.DoWithCookie(t, http.MethodGet, "/api/mapkit-token", user.CookieHeader, nil, nil)
+		RequireErrorEnvelope(t, resp, body, http.StatusServiceUnavailable, "mapkit_not_configured")
+	})
+}
+
+func TestS0_MapKitConfigured(t *testing.T) {
+	privPEM, pubKey := GenerateTestMapKitKey(t)
+	h, err := NewHarness(HarnessOptions{
+		MapKitTeamID:     "TESTTEAM12",
+		MapKitKeyID:      "TESTKEY123",
+		MapKitPrivateKey: privPEM,
+		MapKitOrigin:     "https://cafemood.co",
+	})
+	if err != nil {
+		t.Fatalf("NewHarness(mapkit): %v", err)
+	}
+	t.Cleanup(h.Close)
+
+	ctx := t.Context()
+	if err := h.MustTruncateAll(ctx); err != nil {
+		t.Fatalf("MustTruncateAll: %v", err)
+	}
+
+	// /api/config reports mapkit_configured: true.
+	cfgResp, cfgBody := h.DoJSON(t, http.MethodGet, "/api/config", nil, nil)
+	RequireStatus(t, cfgResp, cfgBody, http.StatusOK)
+	var cfgOut dto.RuntimeConfigResponse
+	DecodeJSON(t, cfgBody, &cfgOut)
+	if !cfgOut.MapKitConfigured {
+		t.Fatalf("GET /api/config: expected mapkit_configured=true when configured")
+	}
+
+	// Unauthenticated GET /api/mapkit-token -> 401.
+	unauthResp, unauthBody := h.DoJSON(t, http.MethodGet, "/api/mapkit-token", nil, nil)
+	RequireErrorEnvelope(t, unauthResp, unauthBody, http.StatusUnauthorized, "unauthorized")
+
+	// Authenticated GET /api/mapkit-token -> 200 with valid ES256 JWT.
+	user, err := h.SeedUserSession(ctx, "mapkit-ok@example.com", "MapKit Signed", true)
+	if err != nil {
+		t.Fatalf("SeedUserSession: %v", err)
+	}
+	tokResp, tokBody := h.DoWithCookie(t, http.MethodGet, "/api/mapkit-token", user.CookieHeader, nil, nil)
+	RequireStatus(t, tokResp, tokBody, http.StatusOK)
+	var tokOut dto.MapKitTokenResponse
+	DecodeJSON(t, tokBody, &tokOut)
+	verifyES256MapKitJWT(t, tokOut.Token, pubKey, "TESTTEAM12", "TESTKEY123", "https://cafemood.co")
+}
+
+func verifyES256MapKitJWT(
+	t *testing.T,
+	token string,
+	pubKey *ecdsa.PublicKey,
+	wantTeamID, wantKeyID, wantOrigin string,
+) {
+	t.Helper()
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("invalid JWT format: got %d segments", len(parts))
+	}
+	hdrRaw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		t.Fatalf("decode JWT header: %v", err)
+	}
+	hdr := DecodeMap(t, hdrRaw)
+	if hdr["alg"] != "ES256" || hdr["kid"] != wantKeyID || hdr["typ"] != "JWT" {
+		t.Fatalf("unexpected JWT header: %v", hdr)
+	}
+
+	payRaw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("decode JWT payload: %v", err)
+	}
+	pay := DecodeMap(t, payRaw)
+	if pay["iss"] != wantTeamID || pay["scope"] != "mapkit_js" || pay["origin"] != wantOrigin {
+		t.Fatalf("unexpected JWT payload: %v", pay)
+	}
+
+	sigRaw, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(sigRaw) != 64 {
+		t.Fatalf("decode JWT signature: err=%v len=%d", err, len(sigRaw))
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	r := new(big.Int).SetBytes(sigRaw[:32])
+	s := new(big.Int).SetBytes(sigRaw[32:])
+	if !ecdsa.Verify(pubKey, digest[:], r, s) {
+		t.Fatal("ES256 JWT signature verification failed")
+	}
 }

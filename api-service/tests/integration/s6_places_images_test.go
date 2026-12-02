@@ -53,7 +53,13 @@ func TestS6_PlacesAndImages(t *testing.T) {
 	})
 	h.POIStub.SetResolvePOI(&samplePOI)
 
-	// 1. GET /api/places/search
+	// 1. GET /api/places/search (happy path + missing q&coords / bad coords -> 400)
+	missQResp, missQRaw := h.DoJSON(t, http.MethodGet, "/api/places/search", nil, nil)
+	RequireErrorEnvelope(t, missQResp, missQRaw, http.StatusBadRequest, "invalid_request")
+
+	badCoordResp, badCoordRaw := h.DoJSON(t, http.MethodGet, "/api/places/search?q=Omotesando&lat=999&lng=139.7121", nil, nil)
+	RequireErrorEnvelope(t, badCoordResp, badCoordRaw, http.StatusBadRequest, "invalid_request")
+
 	srResp, srRaw := h.DoJSON(t, http.MethodGet, "/api/places/search?q=Omotesando&lat=35.6652&lng=139.7121", nil, nil)
 	RequireStatus(t, srResp, srRaw, http.StatusOK)
 	var srOut dto.POISearchResponse
@@ -62,7 +68,20 @@ func TestS6_PlacesAndImages(t *testing.T) {
 		t.Fatalf("GET /api/places/search: unexpected %+v", srOut)
 	}
 
-	// 2. GET /api/places/autocomplete
+	// 2. GET /api/places/autocomplete (unauth -> 401, missing session -> 400, happy path -> 200)
+	acUnauthResp, acUnauthRaw := h.DoJSON(t, http.MethodGet, "/api/places/autocomplete?q=Omotesando&session="+uuid.NewString(), nil, nil)
+	RequireErrorEnvelope(t, acUnauthResp, acUnauthRaw, http.StatusUnauthorized, "unauthorized")
+
+	acNoSessResp, acNoSessRaw := h.DoWithCookie(
+		t,
+		http.MethodGet,
+		"/api/places/autocomplete?q=Omotesando&lat=35.6652&lng=139.7121",
+		user.CookieHeader,
+		nil,
+		nil,
+	)
+	RequireErrorEnvelope(t, acNoSessResp, acNoSessRaw, http.StatusBadRequest, "invalid_request")
+
 	acResp, acRaw := h.DoWithCookie(
 		t,
 		http.MethodGet,
@@ -94,7 +113,37 @@ func TestS6_PlacesAndImages(t *testing.T) {
 		t.Fatalf("GET /api/places/details: unexpected %+v", dtOut)
 	}
 
-	// 4. POST /api/places/external
+	// 4. POST /api/places/external (empty batch -> 400, oversized batch >50 -> 400, happy path -> 200)
+	emptyExtResp, emptyExtRaw := h.DoWithCookie(
+		t,
+		http.MethodPost,
+		"/api/places/external",
+		user.CookieHeader,
+		map[string]any{"pois": []map[string]any{}},
+		nil,
+	)
+	RequireErrorEnvelope(t, emptyExtResp, emptyExtRaw, http.StatusBadRequest, "invalid_request")
+
+	oversizedPOIs := make([]map[string]any, 51)
+	for i := range oversizedPOIs {
+		oversizedPOIs[i] = map[string]any{
+			"place_id": "apple_poi_bulk_" + uuid.NewString(),
+			"source":   "apple",
+			"name":     "Bulk Cafe",
+			"lat":      35.67,
+			"lng":      139.70,
+		}
+	}
+	overExtResp, overExtRaw := h.DoWithCookie(
+		t,
+		http.MethodPost,
+		"/api/places/external",
+		user.CookieHeader,
+		map[string]any{"pois": oversizedPOIs},
+		nil,
+	)
+	RequireErrorEnvelope(t, overExtResp, overExtRaw, http.StatusBadRequest, "invalid_request")
+
 	extResp, extRaw := h.DoWithCookie(
 		t,
 		http.MethodPost,
@@ -194,7 +243,27 @@ func TestS6_PlacesAndImages(t *testing.T) {
 		t.Fatalf("POST /api/places/resolve: want %s, got %+v", samplePOI.PlaceID, resolvedPOI)
 	}
 
-	// 6. POST /api/images/upload -> presign + image_upload_intents row persisted in Postgres!
+	// 6. POST /api/images/upload -> negative size (400), oversized size (413), presign + image_upload_intents row persisted!
+	negSizeResp, negSizeRaw := h.DoWithCookie(
+		t,
+		http.MethodPost,
+		"/api/images/upload",
+		user.CookieHeader,
+		map[string]any{"size": -5},
+		nil,
+	)
+	RequireErrorEnvelope(t, negSizeResp, negSizeRaw, http.StatusBadRequest, "invalid_request")
+
+	bigSizeResp, bigSizeRaw := h.DoWithCookie(
+		t,
+		http.MethodPost,
+		"/api/images/upload",
+		user.CookieHeader,
+		map[string]any{"size": 10*1024*1024 + 1},
+		nil,
+	)
+	RequireErrorEnvelope(t, bigSizeResp, bigSizeRaw, http.StatusRequestEntityTooLarge, "size_exceeded")
+
 	upResp, upRaw := h.DoWithCookie(
 		t,
 		http.MethodPost,

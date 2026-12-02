@@ -4,6 +4,11 @@ package integration
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"testing"
@@ -105,6 +110,52 @@ func RequireStatus(t *testing.T, resp *http.Response, body []byte, want int) {
 	if resp.StatusCode != want {
 		t.Fatalf("HTTP status: want %d, got %d\nbody=%s", want, resp.StatusCode, string(body))
 	}
+}
+
+// RequireErrorEnvelope asserts a Spec 0011 canonical error envelope:
+// exact HTTP status, non-empty X-Request-ID header matching body.request_id,
+// non-empty body.message, and matching body.error code (when wantCode != "").
+func RequireErrorEnvelope(t *testing.T, resp *http.Response, body []byte, wantStatus int, wantCode string) map[string]any {
+	t.Helper()
+	RequireStatus(t, resp, body, wantStatus)
+	hdrReqID := resp.Header.Get("X-Request-ID")
+	if hdrReqID == "" {
+		t.Fatalf("expected non-empty X-Request-ID header on %d response; body=%s", wantStatus, string(body))
+	}
+	env := DecodeMap(t, body)
+	errCode, _ := env["error"].(string)
+	if errCode == "" {
+		t.Fatalf("expected non-empty error field in envelope, got %v", env)
+	}
+	if wantCode != "" && errCode != wantCode {
+		t.Fatalf("error code: want %q, got %q (envelope=%v)", wantCode, errCode, env)
+	}
+	if rawMsg, exists := env["message"]; exists {
+		if _, ok := rawMsg.(string); !ok {
+			t.Fatalf("expected string message field in envelope, got %T (%v)", rawMsg, env)
+		}
+	}
+	bodyReqID, _ := env["request_id"].(string)
+	if bodyReqID == "" || bodyReqID != hdrReqID {
+		t.Fatalf("request_id mismatch: header=%q body=%q (envelope=%v)", hdrReqID, bodyReqID, env)
+	}
+	return env
+}
+
+// GenerateTestMapKitKey generates an ephemeral ECDSA P-256 keypair in PKCS8 PEM
+// format for testing Apple MapKit JS ES256 JWT minting and signature verification.
+func GenerateTestMapKitKey(t *testing.T) (string, *ecdsa.PublicKey) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("ecdsa.GenerateKey: %v", err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatalf("x509.MarshalPKCS8PrivateKey: %v", err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	return string(pemBytes), &priv.PublicKey
 }
 
 // UploadTestPhoto presigns an upload via POST /api/images/upload (recording the

@@ -10,7 +10,7 @@ GOLANGCI_LINT_VERSION ?= v2.11.4
 GOTOOLCHAIN ?= go1.25.6
 export GOTOOLCHAIN
 
-.PHONY: all tidy fmt fmt-check build build-check test test-cover lint lint-strict lint-fix ci-quality ci-test ci clean generate run itest docker-build help
+.PHONY: all tidy fmt fmt-check build build-check test test-cover lint lint-strict lint-fix ci-quality ci-test ci clean generate run itest itest-cover docker-build help
 
 all: tidy fmt lint build
 
@@ -87,6 +87,13 @@ ci: ci-quality ci-test ## Run full CI sequence locally
 
 itest: ## Run integration tests (requires running Postgres)
 	go test -tags integration -count=1 -v ./tests/integration/...
+
+itest-cover: ## Run integration tests with GOCOVERDIR binary coverage report
+	@rm -rf output/covdata output/itest-coverage.out
+	@mkdir -p output/covdata
+	GOCOVERDIR=$(CURDIR)/output/covdata go test -tags integration -count=1 -v ./tests/integration/...
+	go tool covdata percent -i=output/covdata
+	go tool covdata textfmt -i=output/covdata -o=output/itest-coverage.out
 
 docker-build: ## Build Docker image
 	DOCKER_BUILDKIT=$(DOCKER_BUILDKIT) docker build -f $(DOCKERFILE) -t $(APP_NAME):$(IMAGE_TAG) .

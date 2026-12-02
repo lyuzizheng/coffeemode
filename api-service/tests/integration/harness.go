@@ -31,13 +31,17 @@ const (
 	DefaultTurnstileSecret = "itest-turnstile-secret"
 )
 
-// HarnessOptions customizes a Harness instance (e.g. BETA_MODE, rate-limit config).
+// HarnessOptions customizes a Harness instance (e.g. BETA_MODE, rate-limit config, MapKit credentials).
 type HarnessOptions struct {
 	BetaMode             string
 	CacheEnabled         *bool
 	TurnstileSecret      string
 	RateLimitsConfigPath string
 	AppConfigPath        string
+	MapKitTeamID         string
+	MapKitKeyID          string
+	MapKitPrivateKey     string
+	MapKitOrigin         string
 }
 
 // SeededUser holds an inserted auth_user + auth_session + profiles row set.
@@ -155,7 +159,7 @@ func (h *Harness) Close() {
 		_ = h.ServerCmd.Process.Signal(syscall.SIGTERM)
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(10 * time.Second):
 			_ = h.ServerCmd.Process.Kill()
 			<-done
 		}
@@ -229,6 +233,12 @@ func (h *Harness) startServer(
 		cacheStr = "true"
 	}
 
+	runMigrations := "false"
+	var regclass sql.NullString
+	if err := h.DB.QueryRow(`SELECT to_regclass('public.cafes')`).Scan(&regclass); err == nil && !regclass.Valid {
+		runMigrations = "true"
+	}
+
 	cmd := exec.Command(binPath)
 	cmd.Dir = apiServiceDir
 	cmd.Env = append(os.Environ(),
@@ -237,13 +247,17 @@ func (h *Harness) startServer(
 		"SERVER_PORT="+fmt.Sprintf(":%d", h.ServerPort),
 		"SITE_URL="+h.BaseURL,
 		"DATABASE_URL="+h.PostgresDSN,
-		"RUN_MIGRATIONS_ON_BOOT=false",
+		"RUN_MIGRATIONS_ON_BOOT="+runMigrations,
 		"POI_SERVICE_URL="+h.POIStub.URL(),
 		"POI_SERVICE_TOKEN="+DefaultStubToken,
 		"IMAGE_SERVICE_URL="+h.ImageStub.URL(),
 		"IMAGE_SERVICE_TOKEN="+DefaultStubToken,
 		"TURNSTILE_SECRET_KEY="+turnstileSecret,
 		"TURNSTILE_SITEVERIFY_URL="+h.TurnstileStub.URL(),
+		"APPLE_MAPKIT_TEAM_ID="+opt.MapKitTeamID,
+		"APPLE_MAPKIT_KEY_ID="+opt.MapKitKeyID,
+		"APPLE_MAPKIT_PRIVATE_KEY="+opt.MapKitPrivateKey,
+		"APPLE_MAPKIT_ORIGIN="+opt.MapKitOrigin,
 		"APP_CONFIG_PATH="+appConfigPath,
 		"RATE_LIMITS_CONFIG_PATH="+rateLimitsPath,
 		"BETA_MODE="+betaMode,

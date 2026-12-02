@@ -25,15 +25,20 @@ type ImageStub struct {
 	server *httptest.Server
 	token  string
 
-	mu            sync.Mutex
-	UploadCalls   int
-	DeletedUUIDs  []string
-	NextImageUUID string
+	mu                   sync.Mutex
+	UploadCalls          int
+	DeletedUUIDs         []string
+	NextImageUUID        string
+	FailCompleteForUUIDs map[string]bool
+	OnComplete           func(imageUUID string)
 }
 
 // NewImageStub starts a local httptest.Server emulating image-service.
 func NewImageStub(token string) *ImageStub {
-	s := &ImageStub{token: token}
+	s := &ImageStub{
+		token:                token,
+		FailCompleteForUUIDs: make(map[string]bool),
+	}
 	s.server = httptest.NewServer(http.HandlerFunc(s.serveHTTP))
 	return s
 }
@@ -51,6 +56,31 @@ func (s *ImageStub) Reset() {
 	s.UploadCalls = 0
 	s.DeletedUUIDs = nil
 	s.NextImageUUID = ""
+	s.FailCompleteForUUIDs = make(map[string]bool)
+	s.OnComplete = nil
+}
+
+// SetOnComplete registers an optional callback invoked on /v1/images/complete.
+func (s *ImageStub) SetOnComplete(fn func(imageUUID string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.OnComplete = fn
+}
+
+// SetFailCompleteUUID configures /v1/images/complete to fail with 502 for imageUUID.
+func (s *ImageStub) SetFailCompleteUUID(imageUUID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.FailCompleteForUUIDs[imageUUID] = true
+}
+
+// GetDeletedUUIDs returns a copy of image UUIDs sent to /v1/images/delete.
+func (s *ImageStub) GetDeletedUUIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.DeletedUUIDs))
+	copy(out, s.DeletedUUIDs)
+	return out
 }
 
 func (s *ImageStub) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -105,6 +135,17 @@ func (s *ImageStub) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var req imageservice.CompleteRequest
 		_ = util.Unmarshal(raw, &req)
+		s.mu.Lock()
+		shouldFail := s.FailCompleteForUUIDs[req.ImageUUID]
+		hook := s.OnComplete
+		s.mu.Unlock()
+		if hook != nil {
+			hook(req.ImageUUID)
+		}
+		if shouldFail {
+			writeStubJSON(w, http.StatusBadGateway, map[string]string{"error": "upstream_complete_failed"})
+			return
+		}
 		base := s.server.URL + "/r2/" + req.ImageUUID
 		writeStubJSON(w, http.StatusOK, imageservice.CompleteResponse{
 			ImageUUID:   req.ImageUUID,

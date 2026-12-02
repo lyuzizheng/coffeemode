@@ -7,7 +7,6 @@ import (
 
 	"coffeemode-api/common/errs"
 	"coffeemode-api/config"
-	dalprofile "coffeemode-api/dal/profile"
 	"coffeemode-api/dto"
 	serviceprofile "coffeemode-api/service/profile"
 	"coffeemode-api/util/cities"
@@ -59,6 +58,7 @@ func (s *serviceImpl) Locate(
 	res := cities.ResolveLocatedCity(lat, lng, config.ProductConfig.Onboarding.CityCoverageKm)
 
 	var cityDTO *dto.ResolvedCity
+	var cityID *string
 	if res.City != nil {
 		cityDTO = &dto.ResolvedCity{
 			ID:      res.City.ID,
@@ -68,24 +68,12 @@ func (s *serviceImpl) Locate(
 			Center:  dto.Coordinates{Lat: res.City.Center.Lat, Lng: res.City.Center.Lng},
 			Runtime: res.City.Runtime,
 		}
+		cid := res.City.ID
+		cityID = &cid
 	}
 
 	if userID != "" {
-		onboarded := true
-		latVal, lngVal := lat, lng
-		fields := dalprofile.UpdateFields{
-			Onboarded: &onboarded,
-			LastLat:   &latVal,
-			LastLng:   &lngVal,
-		}
-		if cityDTO != nil {
-			cityID := cityDTO.ID
-			fields.CurrentCity = &cityID
-			// BRAWUKA-696: clear any stale reverse-geocoded display name when city updates.
-			fields.CurrentCityNameSet = true
-			fields.CurrentCityName = nil
-		}
-		if _, err := s.profiles.UpdateRaw(ctx, userID, fields); err != nil {
+		if err := s.profiles.MarkOnboarded(ctx, userID, lat, lng, cityID); err != nil {
 			return nil, err
 		}
 	}

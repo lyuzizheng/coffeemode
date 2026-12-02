@@ -13,10 +13,10 @@
 # Usage (single command brings all):
 #   docker compose up -d --wait          # starts postgres+minio+workers, waits for health
 #   docker compose run --rm minio-init   # create the local bucket after MinIO is ready (also runs automatically via depends)
-#   cd web && npm run db:migrate         # apply web/db/migrations/* against postgres
-#   cd web && npm run test:integration   # real-DB integration suite (RUN_INTEGRATION=1)
+#   DATABASE_URL=postgres://coffeemode:coffeemode@127.0.0.1:5432/coffeemode go -C api-service run ./cmd/migrate  # apply api-service/db/migrations/*
+#   make -C api-service itest            # real-DB integration suite (S0-S7)
 #
-# Default connection strings (also the defaults baked into web/scripts/migrate.mjs):
+# Default connection strings:
 #   DATABASE_URL=postgres://coffeemode:coffeemode@localhost:5432/coffeemode
 #   MinIO S3 endpoint http://localhost:9000  (access key: coffeemode, secret: coffeemode123)
 #   MinIO console  http://localhost:9001

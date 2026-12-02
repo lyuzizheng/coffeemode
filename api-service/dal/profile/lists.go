@@ -17,14 +17,14 @@ func (r *repo) ListUserCafes(
 	limit int,
 	cursor *Cursor,
 ) ([]UserCafeRow, error) {
-	uID, ok := parsePgUUID(userID)
+	uID, ok := dbutil.ParsePgUUID(userID)
 	if !ok {
 		return nil, nil
 	}
 
 	params := []any{uID, limit + 1}
 	visibilityClause := "AND c.visibility = 'public'"
-	if vID, vOK := parsePgUUID(viewerID); vOK {
+	if vID, vOK := dbutil.ParsePgUUID(viewerID); vOK {
 		params = append(params, vID)
 		visibilityClause = fmt.Sprintf("AND (c.visibility = 'public' OR c.created_by = $%d)", len(params))
 	}
@@ -91,10 +91,10 @@ func scanUserCafeRows(ctx context.Context, rows pgx.Rows) ([]UserCafeRow, error)
 			return nil, dbutil.Wrap(ctx, "dal.profile.ListUserCafes.Scan", scanErr)
 		}
 		out = append(out, UserCafeRow{
-			ID:              uuidString(id),
+			ID:              dbutil.UUIDString(id),
 			Name:            name,
 			City:            city,
-			Cover:           textPtr(cover),
+			Cover:           dbutil.TextPtr(cover),
 			LastVisitedAt:   lastVisitedAt.Time.UTC(),
 			CursorVisitedAt: cursorVisitedAt,
 			CheckinsCount:   int(checkinsCount),
@@ -115,7 +115,7 @@ func (r *repo) ListUserCheckIns(
 	limit int,
 	cursor *Cursor,
 ) ([]UserCheckInRow, error) {
-	uID, ok := parsePgUUID(userID)
+	uID, ok := dbutil.ParsePgUUID(userID)
 	if !ok {
 		return nil, nil
 	}
@@ -190,17 +190,17 @@ func scanUserCheckInRows(ctx context.Context, rows pgx.Rows) ([]UserCheckInRow, 
 			return nil, dbutil.Wrap(ctx, "dal.profile.ListUserCheckIns.Scan", scanErr)
 		}
 		out = append(out, UserCheckInRow{
-			ID:              uuidString(id),
-			CafeID:          uuidString(cafeID),
+			ID:              dbutil.UUIDString(id),
+			CafeID:          dbutil.UUIDString(cafeID),
 			CafeName:        cafeName,
 			CafeCity:        cafeCity,
 			CafeIsDeleted:   cafeIsDeleted,
 			VisitedAt:       visitedAt.Time.UTC(),
 			CursorVisitedAt: cursorVisitedAt,
 			ScoresJSON:      scoresJSON,
-			MaxStay:         textPtr(maxStay),
+			MaxStay:         dbutil.TextPtr(maxStay),
 			LikesCount:      int(likesCount),
-			Note:            textPtr(note),
+			Note:            dbutil.TextPtr(note),
 			PhotosJSON:      photosJSON,
 			IsCreation:      isCreation,
 		})
@@ -213,7 +213,7 @@ func scanUserCheckInRows(ctx context.Context, rows pgx.Rows) ([]UserCheckInRow, 
 
 // GetExportData fetches all user-owned rows for the GDPR export bundle.
 func (r *repo) GetExportData(ctx context.Context, userID string) (*ExportData, error) {
-	uID, ok := parsePgUUID(userID)
+	uID, ok := dbutil.ParsePgUUID(userID)
 	if !ok {
 		return &ExportData{}, nil
 	}

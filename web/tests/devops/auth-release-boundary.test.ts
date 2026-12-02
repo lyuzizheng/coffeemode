@@ -175,14 +175,10 @@ function makeTree(): Tree {
   fs.mkdirSync(state, { recursive: true });
   fs.mkdirSync(path.join(repo, "backups", "prod"), { recursive: true });
   fs.mkdirSync(path.join(repo, "deploy", "dokploy"), { recursive: true });
-  fs.mkdirSync(path.join(repo, "web", "scripts"), { recursive: true });
+  fs.mkdirSync(path.join(repo, "api-service", "db", "migrations"), { recursive: true });
   fs.writeFileSync(
-    path.join(repo, "web", "scripts", "migrate.mjs"),
-    "// stub\n",
-  );
-  fs.writeFileSync(
-    path.join(repo, "web", "scripts", "check-migration-drift.mjs"),
-    "// stub\n",
+    path.join(repo, "api-service", "db", "migrations", "0001_init.up.sql"),
+    "-- stub\n",
   );
   // The auth-only compose project (BRAWUKA-1093) and the stack env file.
   for (const envName of ["staging", "prod"]) {
@@ -205,6 +201,7 @@ function makeTree(): Tree {
   for (const [name, body] of Object.entries({
     docker: DOCKER_STUB,
     curl: CURL_STUB,
+    migrate: NOOP_STUB,
     node: NOOP_STUB,
     psql: NOOP_STUB,
     sleep: NOOP_STUB,

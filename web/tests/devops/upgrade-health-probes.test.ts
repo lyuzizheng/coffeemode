@@ -82,6 +82,16 @@ printf 'node %s\\n' "$*" >> "$STUB_LOG"
 exit 0
 `;
 
+const PSQL_STUB = `#!/usr/bin/env bash
+printf 'psql %s\\n' "$*" >> "$STUB_LOG"
+exit 0
+`;
+
+const MIGRATE_STUB = `#!/usr/bin/env bash
+printf 'migrate %s\\n' "$*" >> "$STUB_LOG"
+exit 0
+`;
+
 // The retry loops sleep 3s between polls; stubbing it keeps the cases that
 // exercise the full retry budget (persistently unhealthy, or gated) instant.
 const SLEEP_STUB = `#!/usr/bin/env bash
@@ -103,6 +113,8 @@ beforeAll(() => {
   fs.writeFileSync(path.join(stubBin, "curl"), CURL_STUB, { mode: 0o755 });
   fs.writeFileSync(path.join(stubBin, "docker"), DOCKER_STUB, { mode: 0o755 });
   fs.writeFileSync(path.join(stubBin, "node"), NODE_STUB, { mode: 0o755 });
+  fs.writeFileSync(path.join(stubBin, "psql"), PSQL_STUB, { mode: 0o755 });
+  fs.writeFileSync(path.join(stubBin, "migrate"), MIGRATE_STUB, { mode: 0o755 });
   fs.writeFileSync(path.join(stubBin, "sleep"), SLEEP_STUB, { mode: 0o755 });
   fs.mkdirSync(scratchPath("home"));
   const devops = scratchPath("repo/scripts/devops");
@@ -120,8 +132,8 @@ beforeAll(() => {
   }
   // The prod pipeline runs the migration runner from the checkout; the stub for
   // `node` only needs the file to exist.
-  fs.mkdirSync(scratchPath("repo/web/scripts"), { recursive: true });
-  fs.writeFileSync(scratchPath("repo/web/scripts/migrate.mjs"), "// stub\n");
+  fs.mkdirSync(scratchPath("repo/api-service/db/migrations"), { recursive: true });
+  fs.writeFileSync(scratchPath("repo/api-service/db/migrations/0001_init.up.sql"), "-- stub\n");
 });
 
 afterAll(() => {

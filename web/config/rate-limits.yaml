@@ -3,9 +3,12 @@
 # windowMs: bucket window in milliseconds. maxRequests: tokens per window.
 # Multi-window buckets (e.g. search) are a list; hitting ANY window fires 429
 # and an alert (DG129).
+# Thin-SSR `/cafes/[id]` calls GET /api/cafes/:id alongside browser `/checkins`
+# and `/api/cafes` reads, so 120/min keeps normal browsing + E2E below the cap
+# while staying well under the edge 300/min flood rule.
 cafes-read:
   windowMs: 60000
-  maxRequests: 30
+  maxRequests: 120
 # Writes fuse cafe + first check-in + stats in one transaction, so check-ins,
 # navigations, and cafe creation share this bucket.
 cafes-write:

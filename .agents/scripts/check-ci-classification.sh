@@ -77,9 +77,9 @@ else
   fail "not a git repository — cannot check rule coverage over tracked paths"
 fi
 
-# 3. Registered suites: every `test:integration*` script file must run under a
-#    gate that CI actually schedules (spec 0003: "register the file in the
-#    matching test:integration:* script").
+# 3. Registered suites: `test:devops` in `web/package.json` runs the surviving
+#    devops/real-DB suites under `integration-gate`, while `api-service` owns
+#    the Go API integration suite (`make -C api-service itest`).
 shopt -s nullglob
 registered_files=()
 measured_files=()
@@ -87,60 +87,22 @@ if [[ -f "$PACKAGE_JSON" ]]; then
   scripts_block="$(sed -n '/"scripts"[[:space:]]*:/,/^[[:space:]]*}/p' "$PACKAGE_JSON")"
   [[ -n "$scripts_block" ]] || scripts_block="$(cat "$PACKAGE_JSON")"
 
-  while IFS= read -r token; do
-    [[ -n "$token" ]] || continue
-    # Unquoted expansion: a quoted `"$token"` would keep `*` literal, so a
-    # registered glob (`tests/integration/http-*.integration.test.ts`) would
-    # never expand to the files it stands for.
-    matches=(web/$token)
-    if [[ ${#matches[@]} -eq 0 ]]; then
-      fail "registered suite matched no file: $token"
-      continue
-    fi
-    for file in "${matches[@]}"; do
-      registered_files+=("$file")
-      expect_flag "registered integration suite" "$file" "integration=true"
-    done
-  done <<< "$(printf '%s\n' "$scripts_block" | grep -oE 'tests/[A-Za-z0-9_./*-]+\.test\.tsx?' | sort -u)"
-
-  if [[ ${#registered_files[@]} -eq 0 ]]; then
-    fail "no integration suite files found in $PACKAGE_JSON scripts"
-  fi
-
-  # 3b. The real-DB coverage ratchet must measure every registered suite: a
-  #     suite that runs but is never measured leaves the `lib/db` ratchet blind
-  #     to whatever covers it.
-  coverage_script="$(printf '%s\n' "$scripts_block" | grep '"test:coverage:integration"' || true)"
-  if [[ -z "$coverage_script" ]]; then
-    fail "$PACKAGE_JSON has no test:coverage:integration script"
+  devops_script="$(printf '%s\n' "$scripts_block" | grep '"test:devops"' || true)"
+  if [[ -z "$devops_script" ]]; then
+    fail "$PACKAGE_JSON has no test:devops script"
   else
-    while IFS= read -r token; do
-      [[ -n "$token" ]] || continue
-      if [[ -d "web/$token" ]]; then
-        while IFS= read -r file; do
-          measured_files+=("$file")
-        done < <(find "web/$token" -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) | sort)
-      elif [[ -f "web/$token" ]]; then
-        measured_files+=("web/$token")
-      fi
-    done <<< "$(printf '%s\n' "$coverage_script" | grep -oE 'tests/[A-Za-z0-9_./*-]+' | sort -u)"
+    for file in web/tests/devops/*.test.ts web/tests/devops/*.test.tsx; do
+      registered_files+=("$file")
+      expect_flag "registered devops suite" "$file" "integration=true"
+    done
+    if [[ ${#registered_files[@]} -eq 0 ]]; then
+      fail "no devops suite files found under web/tests/devops"
+    fi
   fi
 else
-  fail "$PACKAGE_JSON missing — cannot derive the registered integration suites"
+  fail "$PACKAGE_JSON missing — cannot derive the registered devops suites"
 fi
 shopt -u nullglob
-
-if [[ ${#registered_files[@]} -gt 0 && ${#measured_files[@]} -gt 0 ]]; then
-  unmeasured="$(comm -23 \
-    <(printf '%s\n' "${registered_files[@]}" | sort -u) \
-    <(printf '%s\n' "${measured_files[@]}" | sort -u) || true)"
-  if [[ -z "$unmeasured" ]]; then
-    ok "test:coverage:integration measures all ${#registered_files[@]} registered suite file(s)"
-  else
-    fail "registered suites missing from test:coverage:integration:"
-    printf '%s\n' "$unmeasured" | sed 's/^/    /'
-  fi
-fi
 
 # 4. Gated sources: any test file that branches on `RUN_INTEGRATION` is skipped
 #    by `npm test`, so it is only proven when `integration-gate` runs.

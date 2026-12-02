@@ -259,7 +259,7 @@ func (c *httpClient) VerifyPlaceReference(ctx context.Context, source, placeID s
 
 func (c *httpClient) doJSON(ctx context.Context, method, path string, body any, target any) error {
 	if c.baseURL == "" || c.token == "" {
-		return &Error{Message: "POI service unavailable", Status: http.StatusServiceUnavailable}
+		return &Error{Message: "POI service unavailable", Status: http.StatusBadGateway}
 	}
 
 	reqID := meta.GetRequestID(ctx)

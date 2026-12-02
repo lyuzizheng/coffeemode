@@ -19,7 +19,9 @@ bug — assertions are never weakened to fit the code.
 
 ### 1. HTTP-only boundary and harness
 
-- All product-visible behavior is exercised through the Stage 1 harness
+> **Post-ADR-0012 note (2026-12-02):** Following Go `api-service/` extraction and Phase 2 cutover (Epic #838), all product HTTP journeys are proved against the compiled Go `api-service` binary and real Docker PostGIS in `api-service/tests/integration/` (scenarios `S0`–`S7`, run via `make -C api-service itest` and `make -C api-service itest-cover`). The Stage 1 TypeScript harness details below are retained as historical contract reference.
+
+- All product-visible behavior was originally exercised through the Stage 1 harness
   `web/tests/helpers/http-client.ts` (BRAWUKA-147, PR #330 — MERGED as
   commit `0760cbc`; it is the binding harness contract for all Stage 2
   slices). Real harness surface:

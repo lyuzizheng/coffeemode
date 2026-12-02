@@ -1,6 +1,6 @@
 # service/search
 
-Implements CoffeeMode's unified search (`GET /api/search`), matching `web/lib/search/*` and `web/lib/db/search.ts`.
+Implements CoffeeMode's unified search (`GET /api/search`) over PostGIS/FTS cafes and stored POIs with version-checked caching.
 
 ## Responsibilities
 - **Concurrent 3-branch fan-out (`Execute`)**: Uses `util/async.Go` (never raw `go func()`) to run Postgres cafe search (`FTS/ILIKE`, city, dimension scores, `max_stay`, and `cafe_is_open_at` SQL pushdown), `poi-service` stored POIs, and optional signed-in live Google Autocomplete predictions concurrently.

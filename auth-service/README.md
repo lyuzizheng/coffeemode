@@ -30,7 +30,7 @@ project.
 
 ```bash
 docker compose -f ../docker-compose.yml up -d --wait postgres
-cd ../web && npm run db:migrate
+DATABASE_URL=postgres://coffeemode:coffeemode@127.0.0.1:5432/coffeemode go -C ../api-service run ./cmd/migrate
 cd ../auth-service && cp .env.example .env && npm ci && npm start
 ```
 
@@ -42,7 +42,7 @@ Then run the web app with `AUTH_SERVICE_URL=http://localhost:3001`.
 DATABASE_URL=postgres://coffeemode:coffeemode@localhost:5432/coffeemode npm test
 ```
 
-The tests apply the real `web/db/migrations/0035_better_auth.sql` and exercise
+The tests apply the real `api-service/db/migrations/0035_better_auth.up.sql` and exercise
 the session read plus the beta/profile helpers on a real Postgres.
 
 ## Release

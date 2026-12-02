@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -14,10 +13,7 @@ import (
 
 	"coffeemode-api/dal/model"
 	"coffeemode-api/util/dbutil"
-	"coffeemode-api/util/validation"
 )
-
-const pgCodeUniqueViolation = "23505"
 
 var (
 	// ErrInvalidID indicates an invalid UUID was supplied for a required identifier.
@@ -217,11 +213,11 @@ func (r *repo) WithTx(tx pgx.Tx) Repository {
 }
 
 func (r *repo) CafeExists(ctx context.Context, id, viewerID string) (bool, error) {
-	cid, ok := parsePgUUIDOptional(id)
+	cid, ok := dbutil.ParsePgUUIDOptional(id)
 	if !ok {
 		return false, nil
 	}
-	if vid, hasViewer := parsePgUUIDOptional(viewerID); hasViewer {
+	if vid, hasViewer := dbutil.ParsePgUUIDOptional(viewerID); hasViewer {
 		_, err := r.q.CafeExistsForViewer(ctx, model.CafeExistsForViewerParams{
 			ID:        cid,
 			CreatedBy: vid,
@@ -243,7 +239,7 @@ func (r *repo) ListCafeSitemapEntries(ctx context.Context) ([]SitemapRow, error)
 	out := make([]SitemapRow, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, SitemapRow{
-			ID:      pgUUIDToString(row.ID),
+			ID:      dbutil.UUIDString(row.ID),
 			Lastmod: row.Lastmod.Time.UTC(),
 		})
 	}
@@ -252,14 +248,14 @@ func (r *repo) ListCafeSitemapEntries(ctx context.Context) ([]SitemapRow, error)
 
 func (r *repo) FindByExternalID(ctx context.Context, googlePlaceID, applePOIID *string) (string, bool, error) {
 	id, err := r.q.FindCafeByExternalID(ctx, model.FindCafeByExternalIDParams{
-		GooglePlaceID: toPgText(googlePlaceID),
-		ApplePoiID:    toPgText(applePOIID),
+		GooglePlaceID: dbutil.TextFromPtr(googlePlaceID),
+		ApplePoiID:    dbutil.TextFromPtr(applePOIID),
 	})
 	id, found, wrapErr := dbutil.WrapNotFound(ctx, "cafes.FindByExternalID", id, err)
 	if wrapErr != nil || !found {
 		return "", false, wrapErr
 	}
-	return pgUUIDToString(id), true, nil
+	return dbutil.UUIDString(id), true, nil
 }
 
 func (r *repo) AcquireAccountWriteLock(ctx context.Context, userID string) error {
@@ -268,17 +264,13 @@ func (r *repo) AcquireAccountWriteLock(ctx context.Context, userID string) error
 }
 
 func (r *repo) InsertFirstCheckin(ctx context.Context, params InsertFirstCheckinParams) (string, error) {
-	cid, err := parsePgUUID(params.CafeID)
+	cid, err := parseRequiredUUID(params.CafeID)
 	if err != nil {
 		return "", dbutil.Wrap(ctx, "cafes.InsertFirstCheckin", ErrInvalidID)
 	}
-	uid, err := parsePgUUID(params.UserID)
+	uid, err := parseRequiredUUID(params.UserID)
 	if err != nil {
 		return "", dbutil.Wrap(ctx, "cafes.InsertFirstCheckin", ErrInvalidID)
-	}
-	var visited pgtype.Timestamptz
-	if params.VisitedAt != nil {
-		visited = pgtype.Timestamptz{Time: params.VisitedAt.UTC(), Valid: true}
 	}
 	id, err := r.q.InsertFirstCheckin(ctx, model.InsertFirstCheckinParams{
 		CafeID:    cid,
@@ -287,17 +279,17 @@ func (r *repo) InsertFirstCheckin(ctx context.Context, params InsertFirstCheckin
 		MaxStay:   pgtype.Text{String: params.MaxStay, Valid: params.MaxStay != ""},
 		Note:      pgtype.Text{String: params.Note, Valid: params.Note != ""},
 		Column6:   params.PhotosJSON,
-		VisitedAt: visited,
+		VisitedAt: dbutil.TimestamptzFromPtr(params.VisitedAt),
 	})
 	id, err = dbutil.WrapWithResult(ctx, "cafes.InsertFirstCheckin", id, err)
 	if err != nil {
 		return "", err
 	}
-	return pgUUIDToString(id), nil
+	return dbutil.UUIDString(id), nil
 }
 
 func (r *repo) SetCheckinPhotos(ctx context.Context, checkinID string, photosJSON []byte) error {
-	id, err := parsePgUUID(checkinID)
+	id, err := parseRequiredUUID(checkinID)
 	if err != nil {
 		return dbutil.Wrap(ctx, "cafes.SetCheckinPhotos", ErrInvalidID)
 	}
@@ -309,11 +301,11 @@ func (r *repo) SetCheckinPhotos(ctx context.Context, checkinID string, photosJSO
 }
 
 func (r *repo) AutoResolveNavigations(ctx context.Context, userID, cafeID string) error {
-	uid, err := parsePgUUID(userID)
+	uid, err := parseRequiredUUID(userID)
 	if err != nil {
 		return dbutil.Wrap(ctx, "cafes.AutoResolveNavigations", ErrInvalidID)
 	}
-	cid, err := parsePgUUID(cafeID)
+	cid, err := parseRequiredUUID(cafeID)
 	if err != nil {
 		return dbutil.Wrap(ctx, "cafes.AutoResolveNavigations", ErrInvalidID)
 	}
@@ -324,212 +316,10 @@ func (r *repo) AutoResolveNavigations(ctx context.Context, userID, cafeID string
 	return dbutil.Wrap(ctx, "cafes.AutoResolveNavigations", err)
 }
 
-func (r *repo) LockCafeForDelete(ctx context.Context, cafeID string) (*CafeDeleteLockRow, bool, error) {
-	cid, ok := parsePgUUIDOptional(cafeID)
-	if !ok {
-		return nil, false, nil
-	}
-	row, err := r.q.LockCafeForDelete(ctx, cid)
-	row, found, wrapErr := dbutil.WrapNotFound(ctx, "cafes.LockCafeForDelete", row, err)
-	if wrapErr != nil || !found {
-		return nil, false, wrapErr
-	}
-	return &CafeDeleteLockRow{
-		ID:        pgUUIDToString(row.ID),
-		CreatedBy: pgUUIDToPtr(row.CreatedBy),
-		DeletedAt: pgTimestamptzToPtr(row.DeletedAt),
-	}, true, nil
-}
-
-func (r *repo) CountOtherUsersLiveCheckins(ctx context.Context, cafeID, userID string) (int, error) {
-	cid, err := parsePgUUID(cafeID)
-	if err != nil {
-		return 0, dbutil.Wrap(ctx, "cafes.CountOtherUsersLiveCheckins", ErrInvalidID)
-	}
-	uid, err := parsePgUUID(userID)
-	if err != nil {
-		return 0, dbutil.Wrap(ctx, "cafes.CountOtherUsersLiveCheckins", ErrInvalidID)
-	}
-	n, err := r.q.CountOtherUsersLiveCheckins(ctx, model.CountOtherUsersLiveCheckinsParams{
-		CafeID: cid,
-		UserID: uid,
-	})
-	n, err = dbutil.WrapWithResult(ctx, "cafes.CountOtherUsersLiveCheckins", n, err)
-	return int(n), err
-}
-
-func (r *repo) LockCallerLiveCheckins(ctx context.Context, cafeID, userID string) ([]CallerCheckinRow, error) {
-	cid, err := parsePgUUID(cafeID)
-	if err != nil {
-		return nil, dbutil.Wrap(ctx, "cafes.LockCallerLiveCheckins", ErrInvalidID)
-	}
-	uid, err := parsePgUUID(userID)
-	if err != nil {
-		return nil, dbutil.Wrap(ctx, "cafes.LockCallerLiveCheckins", ErrInvalidID)
-	}
-	rows, err := r.q.LockCallerLiveCheckins(ctx, model.LockCallerLiveCheckinsParams{
-		CafeID: cid,
-		UserID: uid,
-	})
-	rows, err = dbutil.WrapWithResult(ctx, "cafes.LockCallerLiveCheckins", rows, err)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]CallerCheckinRow, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, CallerCheckinRow{
-			ID:     pgUUIDToString(row.ID),
-			Photos: row.Photos,
-		})
-	}
-	return out, nil
-}
-
-func (r *repo) SoftDeleteCallerCheckins(ctx context.Context, cafeID, userID string) error {
-	cid, err := parsePgUUID(cafeID)
-	if err != nil {
-		return dbutil.Wrap(ctx, "cafes.SoftDeleteCallerCheckins", ErrInvalidID)
-	}
-	uid, err := parsePgUUID(userID)
-	if err != nil {
-		return dbutil.Wrap(ctx, "cafes.SoftDeleteCallerCheckins", ErrInvalidID)
-	}
-	err = r.q.SoftDeleteCallerCheckins(ctx, model.SoftDeleteCallerCheckinsParams{
-		CafeID: cid,
-		UserID: uid,
-	})
-	return dbutil.Wrap(ctx, "cafes.SoftDeleteCallerCheckins", err)
-}
-
-func (r *repo) PurgeCafeGalleryBySourceIDs(ctx context.Context, cafeID string, checkinIDs []string) error {
-	cid, err := parsePgUUID(cafeID)
-	if err != nil {
-		return dbutil.Wrap(ctx, "cafes.PurgeCafeGalleryBySourceIDs", ErrInvalidID)
-	}
-	err = r.q.PurgeCafeGalleryBySourceIDs(ctx, model.PurgeCafeGalleryBySourceIDsParams{
-		ID:      cid,
-		Column2: checkinIDs,
-	})
-	return dbutil.Wrap(ctx, "cafes.PurgeCafeGalleryBySourceIDs", err)
-}
-
-func (r *repo) TransferCafeOwnership(ctx context.Context, cafeID, newOwnerID, prevOwnerID string) error {
-	cid, err := parsePgUUID(cafeID)
-	if err != nil {
-		return dbutil.Wrap(ctx, "cafes.TransferCafeOwnership", ErrInvalidID)
-	}
-	newUID, err := parsePgUUID(newOwnerID)
-	if err != nil {
-		return dbutil.Wrap(ctx, "cafes.TransferCafeOwnership", ErrInvalidID)
-	}
-	prevUID, err := parsePgUUID(prevOwnerID)
-	if err != nil {
-		return dbutil.Wrap(ctx, "cafes.TransferCafeOwnership", ErrInvalidID)
-	}
-	err = r.q.TransferCafeOwnership(ctx, model.TransferCafeOwnershipParams{
-		ID:          cid,
-		CreatedBy:   newUID,
-		CreatedBy_2: prevUID,
-	})
-	return dbutil.Wrap(ctx, "cafes.TransferCafeOwnership", err)
-}
-
-func (r *repo) GetCafeVisibilityRow(ctx context.Context, cafeID string) (*CafeVisibilityRow, bool, error) {
-	cid, ok := parsePgUUIDOptional(cafeID)
-	if !ok {
-		return nil, false, nil
-	}
-	row, err := r.q.GetCafeVisibilityRow(ctx, cid)
-	row, found, wrapErr := dbutil.WrapNotFound(ctx, "cafes.GetCafeVisibilityRow", row, err)
-	if wrapErr != nil || !found {
-		return nil, false, wrapErr
-	}
-	return &CafeVisibilityRow{
-		ID:         pgUUIDToString(row.ID),
-		CreatedBy:  pgUUIDToPtr(row.CreatedBy),
-		Visibility: row.Visibility,
-		DeletedAt:  pgTimestamptzToPtr(row.DeletedAt),
-	}, true, nil
-}
-
-func (r *repo) UpdateCafeVisibility(ctx context.Context, cafeID, visibility string) error {
-	cid, err := parsePgUUID(cafeID)
-	if err != nil {
-		return dbutil.Wrap(ctx, "cafes.UpdateCafeVisibility", ErrInvalidID)
-	}
-	err = r.q.UpdateCafeVisibility(ctx, model.UpdateCafeVisibilityParams{
-		ID:         cid,
-		Visibility: visibility,
-	})
-	return dbutil.Wrap(ctx, "cafes.UpdateCafeVisibility", err)
-}
-
-func parsePgUUID(raw string) (pgtype.UUID, error) {
-	id, ok := parsePgUUIDOptional(raw)
+func parseRequiredUUID(raw string) (pgtype.UUID, error) {
+	id, ok := dbutil.ParsePgUUIDOptional(raw)
 	if !ok {
 		return pgtype.UUID{}, ErrInvalidID
 	}
 	return id, nil
-}
-
-func parsePgUUIDOptional(raw string) (pgtype.UUID, bool) {
-	if !validation.IsValidUUID(raw) {
-		return pgtype.UUID{}, false
-	}
-	parsed, err := uuid.Parse(raw)
-	if err != nil {
-		return pgtype.UUID{}, false
-	}
-	return pgtype.UUID{Bytes: parsed, Valid: true}, true
-}
-
-func pgUUIDToString(u pgtype.UUID) string {
-	if !u.Valid {
-		return ""
-	}
-	return uuid.UUID(u.Bytes).String()
-}
-
-func pgUUIDToPtr(u pgtype.UUID) *string {
-	if !u.Valid {
-		return nil
-	}
-	s := uuid.UUID(u.Bytes).String()
-	return &s
-}
-
-func pgTextToPtr(t pgtype.Text) *string {
-	if !t.Valid {
-		return nil
-	}
-	s := t.String
-	return &s
-}
-
-func pgInt2ToPtr(n pgtype.Int2) *int {
-	if !n.Valid {
-		return nil
-	}
-	v := int(n.Int16)
-	return &v
-}
-
-func pgTimestamptzToPtr(t pgtype.Timestamptz) *time.Time {
-	if !t.Valid {
-		return nil
-	}
-	v := t.Time.UTC()
-	return &v
-}
-
-func toPgText(s *string) pgtype.Text {
-	if s == nil {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: *s, Valid: true}
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == pgCodeUniqueViolation
 }

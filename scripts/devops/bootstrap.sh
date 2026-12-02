@@ -429,15 +429,23 @@ for env in "${ENVS[@]}"; do
       error "Session connection for ${env} is required: STAGING_DIRECT_URL/PROD_DIRECT_URL or deploy/dokploy/.env.${env} DIRECT_URL"
       exit 1
     fi
-    if [[ ! -f "${REPO_ROOT}/web/scripts/migrate.mjs" ]]; then
-      error "Migration runner not found at web/scripts/migrate.mjs."
+    MIGRATIONS_DIR="${REPO_ROOT}/api-service/db/migrations"
+    if [[ ! -d "$MIGRATIONS_DIR" ]]; then
+      error "Migration directory not found at api-service/db/migrations."
       exit 1
     fi
-    log "Running migrations via Node runner over DIRECT_URL (session)..."
-    (
-      cd "${REPO_ROOT}/web"
-      DATABASE_URL="$MIGRATION_URL" node scripts/migrate.mjs
-    )
+    log "Running ledger-aware migrations over DIRECT_URL (session)..."
+    if command -v migrate >/dev/null 2>&1; then
+      migrate -path "$MIGRATIONS_DIR" -database "$MIGRATION_URL" up
+    elif [[ -d "${REPO_ROOT}/api-service" ]] && command -v go >/dev/null 2>&1; then
+      (
+        cd "${REPO_ROOT}/api-service"
+        DATABASE_URL="$MIGRATION_URL" go run ./cmd/migrate
+      )
+    else
+      error "Migration runner unavailable: install golang-migrate ('migrate') or Go toolchain with api-service checkout."
+      exit 1
+    fi
     ok "All migrations successfully applied to ${env}."
   else
     ok "[DRY-RUN] Schema migrations execution simulated for ${env}."

@@ -1,19 +1,14 @@
-import { logError } from "@/lib/observability/server-log";
 import { ImageResponse } from "next/og";
 import { isValidUUID } from "@shared/uuid";
-import { getCafe } from "@/lib/db/cafes";
+import { fetchPublicCafe } from "@/lib/api-client";
+import { logError } from "@/lib/observability/server-log";
 import { BACKGROUND_COLOR } from "@/lib/site";
-import { guard } from "@/lib/api/guard";
 
 /**
  * Dynamic og:image fallback (artifact §4): for cafes without a gallery photo,
  * the social card is a flat background-colored card with the cup glyph and the
  * cafe name — designed, not broken. generateMetadata points here only when
  * no gallery card exists; cafes with photos use the first gallery card directly.
- *
- * Colors mirror the light design tokens in hex (oklch is not portable to
- * every link-preview renderer). Self-hosted display fonts are woff2, which
- * Satori cannot embed, so the name renders in the default face.
  */
 const INK = "#261a14"; // --foreground (light)
 const MUTED = "#5f524c";
@@ -27,22 +22,22 @@ export async function GET(
     return new Response("Not found", { status: 404 });
   }
 
-  // Satori renders are the most CPU-expensive read in the cafes family;
-  // same anonymous bucket as the other DB-reading GETs (DG74).
-  const gate = await guard(request, {
-    bucket: "cafes-read",
-    route: "GET /cafes/[id]/og-image",
-  });
-  if (!gate.ok) return gate.response;
-
-  let cafe: Awaited<ReturnType<typeof getCafe>> = null;
+  let cafeName: string | null = null;
   try {
-    cafe = await getCafe(id);
+    const res = await fetchPublicCafe(id, { requestHeaders: request.headers });
+    if (res.status === 429) {
+      return new Response("Too many requests", { status: 429 });
+    }
+    if (res.ok && res.data) {
+      cafeName = res.data.name;
+    } else if (res.status >= 500) {
+      return new Response("Internal error", { status: 500 });
+    }
   } catch (err) {
     logError({ route: "GET /cafes/[id]/og-image", request, error: err, status: 500 });
     return new Response("Internal error", { status: 500 });
   }
-  if (!cafe) {
+  if (!cafeName) {
     return new Response("Not found", { status: 404 });
   }
 
@@ -85,7 +80,7 @@ export async function GET(
             overflow: "hidden",
           }}
         >
-          {cafe.name}
+          {cafeName}
         </div>
         <div style={{ display: "flex", fontSize: 28, color: "#b34917" }}>CafeMood</div>
       </div>

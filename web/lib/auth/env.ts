@@ -57,9 +57,9 @@ export function isAuthConfigured(env: AuthEnvSource = process.env): boolean {
   return Boolean(resolveAuthServiceUrl(env));
 }
 
-/** True when the shared database can verify a presented session cookie. */
+/** True when `api-service` is configured to verify a presented session cookie. */
 export function canVerifySessions(env: AuthEnvSource = process.env): boolean {
-  return Boolean(nonEmpty(env.DATABASE_URL));
+  return Boolean(nonEmpty(env.API_SERVICE_URL));
 }
 
 /** HTTPS deployments write the `__Secure-` prefix. */

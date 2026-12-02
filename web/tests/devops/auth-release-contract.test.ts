@@ -37,7 +37,7 @@ describe("auth cutover runbook contract", () => {
   it("documents that only the default SERVICE_ACCOUNT_ID is supported", () => {
     const readme = read("deploy/dokploy/README.md");
     expect(readme).toContain("only supported value");
-    expect(readme).toContain("0016_seed_service_account.sql");
+    expect(readme).toContain("0016_seed_service_account.up.sql");
     expect(readme).not.toMatch(/must match the web app when overridden/i);
     expect(readme).not.toMatch(/override must exist in the auth Compose project/i);
   });

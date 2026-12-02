@@ -66,23 +66,24 @@ files on the host. KV is in-memory via miniflare, and R2 is MinIO. The web app's
 ## 2. Migrations + integration tests
 
 ```bash
-cd web
-npm run db:migrate            # applies web/db/migrations/*.sql 0001→0008 in order
-npm run test:integration      # = RUN_INTEGRATION=1 vitest run tests/integration
+# Apply embedded SQL migrations (api-service/db/migrations/*.up.sql)
+DATABASE_URL=postgres://coffeemode:coffeemode@127.0.0.1:5432/coffeemode go -C api-service run ./cmd/migrate
+
+# Run Go black-box real-PostGIS integration suite (S0-S7)
+make -C api-service itest
+
+# Run integration suite with GOCOVERDIR binary coverage report
+make -C api-service itest-cover
 ```
 
-- `test:integration` requires a local Postgres host by default and provisions a
-  per-run throwaway database (`coffeemode_test_<pid>_<random>`), applies every
-  migration through the same runner, and verifies on real SQL:
-  all 8 migrations + PostGIS + both `checkin_likes` triggers; the like toggle
-  (like/unlike/self-like 403/legacy un-like); the 0008 no-self trigger on
-  direct inserts; the 0004 sync trigger on direct and profile-cascade writes; the
-  fused cafe+first-check-in transaction with `work_stats`, stored photo/gallery
-  state, and consumed upload intent; `recordNavigation` and stored navigation state.
-- The test DB is dropped afterwards; cleanup failures fail the run. Set
-  `ALLOW_REMOTE_INTEGRATION_DB=1` only for an explicitly disposable test server.
-- Plain `npm test` (unit suite) skips the integration file automatically —
-  machines without Docker stay green.
+- `make -C api-service itest` compiles the real `api-service` binary, runs it
+  against real Docker PostGIS (all 35 migrations, PostGIS spatial queries, SQL
+  functions, triggers, constraints), and stubs only external upstreams
+  (`poi-service`, `image-service`, Turnstile).
+- `api-service` also exposes a standalone server on `:8080` (`make -C api-service run`)
+  that `web/` proxies `/api/*` to via `API_SERVICE_URL=http://127.0.0.1:8080`.
+- For `web/` component & devops contract tests:
+  `npm --prefix web run test:unit` and `npm --prefix web run test:devops`.
 
 ## 3. Workers — compose-managed (and manual alternative)
 
@@ -102,8 +103,8 @@ docker compose logs -f miniflare-image  # image-service (R2 → MinIO)
 - `miniflare-image` serves on `:8788`. With `R2_ENDPOINT=http://minio:9000`
   both presigned PUTs (`aws4fetch` SigV4) and the complete-flow `HEAD` check go
   to MinIO. `R2_PUBLIC_URL=http://localhost:9000/coffeemode` (bucket is
-  anonymously readable). sharp processing runs as plain Node in
-  `web/lib/images/processor.ts` — the "VPS" side is the host.
+  anonymously readable). WebP variant processing runs in pure Go inside
+  `api-service/service/images/` — the "VPS" side is the host.
 
 **Manual `wrangler dev` (host, still supported).** If you prefer to run workers
 on the host instead of compose, stop the compose workers and run them directly:
@@ -134,29 +135,28 @@ now uses deterministic local UUIDs `111…`/`222…` so manual and compose never
 reject the placeholder ids; `image-service/wrangler.toml` defaults to the local
 `coffeemode` bucket and MinIO endpoints).
 
-## 4. Web app wiring
+## 4. API & Web app wiring
 
 ```bash
+# Start Go api-service (:8080)
+cp api-service/config.example.yml api-service/config.yml
+make -C api-service run
+
+# Start thin Next.js web (:3000)
 cd web
 cp .env.example .env.local
-# .env.example already points data + workers at the compose kit:
-#   DATABASE_URL=postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-#   POI_SERVICE_URL=http://localhost:8787
-#   POI_SERVICE_TOKEN=local-dev-token
-#   IMAGE_SERVICE_URL=http://localhost:8788
-#   IMAGE_SERVICE_TOKEN=local-dev-token
-# Auth service (run `auth-service` separately, see §1):
+# Point web at api-service and auth-service:
+#   API_SERVICE_URL=http://127.0.0.1:8080
 #   AUTH_SERVICE_URL=http://localhost:3001
 #   BETTER_AUTH_URL=http://localhost:3000
-# For production, replace those with the deployed Worker URLs and the internal
-# auth-service URL.
+# For production, replace those with the internal api-service/auth-service URLs.
 # Staging redirect allowlist: docs/agent/pending-user-actions.md §1a.
 npm run dev
 ```
 
-Auth: local manual flows use the local auth-service above. Tests seed real
-`auth_user`/`auth_session` rows (`web/tests/helpers/auth-db.ts`) and never need
-a provider round-trip.
+Auth: local manual flows use the local `auth-service` above. Integration tests
+seed real `auth_user`/`auth_session` rows (`api-service/tests/integration/seed.go`)
+and never need a provider round-trip.
 
 ## 5. What still needs real Cloudflare
 

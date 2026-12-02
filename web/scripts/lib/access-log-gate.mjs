@@ -175,7 +175,7 @@ async function expectPageProxyLine(base, captureServerOutput, options) {
   return { response, line };
 }
 
-async function checkLive2xx(base, captureServerOutput) {
+async function checkLive2xx(base, captureServerOutput, proxiedToApiService) {
   const startedAt = Date.now();
   const live = await fetchWithId(base, "/api/search?q=smoke");
   const elapsedMs = Date.now() - startedAt;
@@ -183,6 +183,12 @@ async function checkLive2xx(base, captureServerOutput) {
   assert(live.body && Array.isArray(live.body.results), "GET /api/search response missing 'results' array");
   const echoed = live.response.headers.get("x-request-id");
   assert(echoed === live.requestId, `x-request-id echo ${echoed} !== ${live.requestId}`);
+  if (proxiedToApiService) {
+    // ADR-0012: Go api-service owns `/api/*` completion access logs; Next.js
+    // proxy must stay silent so it never emits a duplicate success entry.
+    expectSilent(captureServerOutput(), live.requestId, "/api/search");
+    return;
+  }
   // BRAWUKA-755: the managed harness always injects the latency floor into
   // the real handler path (default ACCESS_LOG_LATENCY_FLOOR_MS), so a zero
   // or pre-handler timer reports below it and fails — no silent downgrade.
@@ -199,7 +205,7 @@ async function checkLive2xx(base, captureServerOutput) {
   );
 }
 
-async function checkRateLimit(base, captureServerOutput) {
+async function checkRateLimit(base, captureServerOutput, proxiedToApiService) {
   let denied = null;
   for (let i = 0; i < 31; i += 1) {
     const attempt = await fetchWithId(base, "/api/search?q=smoke");
@@ -207,6 +213,10 @@ async function checkRateLimit(base, captureServerOutput) {
   }
   assert(denied !== null, "search bucket never tripped 429 within 31 requests");
   assert(denied.body?.error === "rate_limited", `expected rate_limited, got ${denied.body?.error}`);
+  if (proxiedToApiService) {
+    expectSilent(captureServerOutput(), denied.requestId, "/api/search");
+    return;
+  }
   expectSingleCompletion(captureServerOutput(), {
     requestId: denied.requestId,
     status: 429,
@@ -246,17 +256,21 @@ async function checkDeadDb5xx(deadBase, captureServerOutput) {
   });
 }
 
-async function checkRejections(base, captureServerOutput) {
+async function checkRejections(base, captureServerOutput, proxiedToApiService) {
   const bad = await fetchWithId(base, "/api/cafes/not-a-uuid");
   assert(bad.response.status === 400, `GET /api/cafes/not-a-uuid returned ${bad.response.status}`);
   assert(bad.body?.error === "invalid_request", `expected invalid_request, got ${bad.body?.error}`);
   assert(bad.body?.request_id === bad.requestId, "400 envelope request_id does not match inbound id");
-  expectSingleCompletion(captureServerOutput(), {
-    requestId: bad.requestId,
-    status: 400,
-    code: "invalid_request",
-    path: "/api/cafes/not-a-uuid",
-  });
+  if (proxiedToApiService) {
+    expectSilent(captureServerOutput(), bad.requestId, "/api/cafes/not-a-uuid");
+  } else {
+    expectSingleCompletion(captureServerOutput(), {
+      requestId: bad.requestId,
+      status: 400,
+      code: "invalid_request",
+      path: "/api/cafes/not-a-uuid",
+    });
+  }
 
   // The 401 sample must stay an auth-required route: the navigations prompt
   // answers a guest with 200 `{prompt:null}` since BRAWUKA-818. `/api/profile/
@@ -264,12 +278,16 @@ async function checkRejections(base, captureServerOutput) {
   const anon = await fetchWithId(base, "/api/profile/cafes");
   assert(anon.response.status === 401, `GET /api/profile/cafes returned ${anon.response.status}`);
   assert(anon.body?.error === "unauthorized", `expected unauthorized, got ${anon.body?.error}`);
-  expectSingleCompletion(captureServerOutput(), {
-    requestId: anon.requestId,
-    status: 401,
-    code: "unauthorized",
-    path: "/api/profile/cafes",
-  });
+  if (proxiedToApiService) {
+    expectSilent(captureServerOutput(), anon.requestId, "/api/profile/cafes");
+  } else {
+    expectSingleCompletion(captureServerOutput(), {
+      requestId: anon.requestId,
+      status: 401,
+      code: "unauthorized",
+      path: "/api/profile/cafes",
+    });
+  }
 
   const forged = await fetchWithId(base, "/api/checkins", {
     method: "POST",
@@ -278,13 +296,17 @@ async function checkRejections(base, captureServerOutput) {
   });
   assert(forged.response.status === 403, `POST /api/checkins cross-site returned ${forged.response.status}`);
   assert(forged.body?.error === "forbidden_origin", `expected forbidden_origin, got ${forged.body?.error}`);
-  expectSingleCompletion(captureServerOutput(), {
-    requestId: forged.requestId,
-    status: 403,
-    code: "forbidden_origin",
-    path: "/api/checkins",
-    method: "POST",
-  });
+  if (proxiedToApiService) {
+    expectSilent(captureServerOutput(), forged.requestId, "/api/checkins");
+  } else {
+    expectSingleCompletion(captureServerOutput(), {
+      requestId: forged.requestId,
+      status: 403,
+      code: "forbidden_origin",
+      path: "/api/checkins",
+      method: "POST",
+    });
+  }
 }
 
 async function checkExclusions(base, captureServerOutput) {
@@ -355,16 +377,20 @@ export async function runAccessLogGate({ base, deadBase, hasDb, captureServerOut
     return;
   }
 
+  const proxiedToApiService = Boolean(process.env.API_SERVICE_URL?.trim());
+
   // Without the suite's live DB only the DB-free cases can run: 400/401/403
   // rejections, the exclusions, and the non-API proxy line. The 2xx, 429,
   // and dead-DB 5xx cases need a reachable pool (or its deliberate absence).
   if (hasDb) {
-    await checkLive2xx(base, captureServerOutput);
-    await checkRateLimit(base, captureServerOutput);
-    await checkDeadDb5xx(deadBase, captureServerOutput);
+    await checkLive2xx(base, captureServerOutput, proxiedToApiService);
+    await checkRateLimit(base, captureServerOutput, proxiedToApiService);
+    if (!proxiedToApiService) {
+      await checkDeadDb5xx(deadBase, captureServerOutput);
+    }
   }
 
-  await checkRejections(base, captureServerOutput);
+  await checkRejections(base, captureServerOutput, proxiedToApiService);
   await checkExclusions(base, captureServerOutput);
   await checkNonApiProxyLine(base, captureServerOutput, hasDb);
 }

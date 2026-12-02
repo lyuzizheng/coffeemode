@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { apiError } from "@/lib/api/response";
+import { jsonError } from "./json-error";
 
 /**
  * Origin and CSRF validation for mutating HTTP requests (Issues #208, #218).
@@ -253,8 +253,9 @@ export function isSameOrigin(request: Request): boolean {
  */
 export function requireSameOrigin(request: Request, requestId?: string): NextResponse | null {
   if (!isSameOrigin(request)) {
-    return apiError("forbidden_origin", "cross-origin request forbidden", {
+    return jsonError("forbidden_origin", {
       status: 403,
+      message: "cross-origin request forbidden",
       request,
       requestId,
     });

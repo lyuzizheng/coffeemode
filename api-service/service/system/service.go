@@ -13,6 +13,7 @@ import (
 	"coffeemode-api/config"
 	dalsystem "coffeemode-api/dal/system"
 	"coffeemode-api/dto"
+	"coffeemode-api/integration/mapkit"
 	"coffeemode-api/util"
 )
 
@@ -34,18 +35,19 @@ type Service interface {
 }
 
 type service struct {
-	repo     dalsystem.Repository
-	clock    Clock
-	bootTime string
-	version  string
-	env      string
+	repo         dalsystem.Repository
+	clock        Clock
+	bootTime     string
+	version      string
+	env          string
+	mapkitClient mapkit.Client
 }
 
 var instance Service
 
 // Init initializes the singleton system service.
-func Init(repo dalsystem.Repository, version, env string) {
-	instance = NewService(repo, systemClock{}, version, env)
+func Init(repo dalsystem.Repository, version, env string, mapkitClient mapkit.Client) {
+	instance = NewService(repo, systemClock{}, version, env, mapkitClient)
 }
 
 // GetService returns the singleton system service.
@@ -54,7 +56,7 @@ func GetService() Service {
 }
 
 // NewService constructs a system Service with injectable dependencies.
-func NewService(repo dalsystem.Repository, clock Clock, version, env string) Service {
+func NewService(repo dalsystem.Repository, clock Clock, version, env string, mapkitClient ...mapkit.Client) Service {
 	if clock == nil {
 		clock = systemClock{}
 	}
@@ -64,12 +66,17 @@ func NewService(repo dalsystem.Repository, clock Clock, version, env string) Ser
 	if env == "" {
 		env = "development"
 	}
+	var mk mapkit.Client
+	if len(mapkitClient) > 0 {
+		mk = mapkitClient[0]
+	}
 	return &service{
-		repo:     repo,
-		clock:    clock,
-		bootTime: clock.Now().UTC().Format(time.RFC3339Nano),
-		version:  version,
-		env:      env,
+		repo:         repo,
+		clock:        clock,
+		bootTime:     clock.Now().UTC().Format(time.RFC3339Nano),
+		version:      version,
+		env:          env,
+		mapkitClient: mk,
 	}
 }
 
@@ -117,7 +124,10 @@ func (s *service) GetRuntimeConfig(ctx context.Context) (*dto.RuntimeConfigRespo
 		}
 		banners = parseLiveBanners(row.Value, now)
 	}
-	return &dto.RuntimeConfigResponse{Banners: banners}, nil
+	return &dto.RuntimeConfigResponse{
+		Banners:          banners,
+		MapKitConfigured: s.mapkitClient != nil && s.mapkitClient.IsConfigured(),
+	}, nil
 }
 
 func (s *service) ConfigCacheControl() string {

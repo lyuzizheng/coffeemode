@@ -1,4 +1,5 @@
 import { refreshSessionAndVerify } from "@/lib/auth/proxy-session";
+import type { SessionStatusResponse } from "@/lib/api-client";
 import { canVerifySessions } from "@/lib/auth/env";
 import { VERIFIED_USER_HEADER } from "@/lib/auth/verified-user";
 import { NextRequest, NextResponse } from "next/server";
@@ -90,12 +91,13 @@ async function handleProxy(request: NextRequest): Promise<ProxyOutcome> {
   // gate and the page consume.
   const betaScope = betaGateScope(req);
   let hasSession = false;
+  let sessionStatus: SessionStatusResponse | null = null;
 
   if (canVerifySessions()) {
     const isCafePage =
       (req.method === "GET" || req.method === "HEAD") &&
       CAFE_PAGE_PATH.test(req.nextUrl.pathname);
-    ({ response, sessionRefreshed, verifiedUser, hasSession } =
+    ({ response, sessionRefreshed, verifiedUser, hasSession, sessionStatus } =
       await refreshSessionAndVerify(req, response, isCafePage || betaScope !== "none"));
   }
 
@@ -105,6 +107,7 @@ async function handleProxy(request: NextRequest): Promise<ProxyOutcome> {
       // Without a verified session nothing can be verified: the gate answers
       // for an anonymous visitor, never for a session it did not check.
       verifiedUser: hasSession ? verifiedUser : undefined,
+      sessionStatus,
       carry: response,
     });
     if (gateResponse) return { response: gateResponse, final: true };

@@ -1,9 +1,9 @@
 import type { MetadataRoute } from "next";
-import { listCafeSitemapEntries } from "@/lib/db/cafes";
+import { fetchSitemapCafes } from "@/lib/api-client";
 import { cafeCanonicalPath } from "@/lib/seo";
 import { getRequestOrigin } from "@/lib/site-origin";
 
-// DB-backed: never prerendered at build (CI builds without Postgres).
+// API-backed: never prerendered at build (CI builds without a running API).
 // Cached at the edge via next.config.ts /sitemap.xml s-maxage (DG105).
 export const dynamic = "force-dynamic";
 
@@ -14,7 +14,8 @@ export const dynamic = "force-dynamic";
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const origin = await getRequestOrigin();
-  const entries = await listCafeSitemapEntries();
+  const res = await fetchSitemapCafes().catch(() => null);
+  const entries = res?.ok && res.data ? res.data.entries : [];
   return [
     { url: origin, changeFrequency: "daily", priority: 1 },
     ...entries.map((entry) => ({

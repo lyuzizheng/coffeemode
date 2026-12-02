@@ -32,13 +32,16 @@ Extract the product API backend from `web/app/api/*` + `web/lib/*` into a standa
 - `api-service/` never receives `BETTER_AUTH_SECRET` or Google OAuth secrets. Its `middleware/auth.go` strips the `.signature` suffix from `cm_auth.session_token`, verifies the opaque token against `auth_session JOIN auth_user`, deletes expired rows on read, and triggers async 24-hour sliding refresh via `util/async.GoWithTimeout`.
 - `middleware/beta_gate.go` reads `beta_allowlist` per request with no process-local cache so revocations take effect immediately.
 
-### 3. Same-Origin Cutover Strategy
+### 3. Same-Origin Cutover Strategy (Phase 2 Cutover Completed)
 
 Cutover uses Next.js `beforeFiles` rewrites in `web/next.config.ts` controlled by the `API_SERVICE_URL` environment variable:
 
-- When `API_SERVICE_URL` is **unset**: `web/` serves `/api/*` via its existing Next.js route handlers (zero-risk default and instant rollback path).
-- When `API_SERVICE_URL` is **set** (e.g., `http://api-service:8080` on the internal Docker/Dokploy network): `web/next.config.ts` rewrites `/api/:path((?!auth(?:/|$)).*)` to `${API_SERVICE_URL}/api/:path` before Next.js route matching, keeping `/api/auth/*` routed to `auth-service` while preserving a single browser origin and host-only cookies.
-- Legacy Next.js `web/app/api/*` route handlers remain intact until staging and production soak on `API_SERVICE_URL` completes; deletion is a separate follow-up after soak sign-off.
+- `web/next.config.ts` rewrites `/api/:path((?!auth(?:/|$)).*)` to `${API_SERVICE_URL}/api/:path` before Next.js route matching, keeping `/api/auth/*` routed to `auth-service` (`web/app/api/auth/[...all]/route.ts`) while preserving a single browser origin and host-only cookies.
+- **Phase 2 Cutover Completed (2026-12-02, Epic #838 / Tickets #839–#842)**:
+  - `web/` SSR and proxy now call `api-service` (including `GET /api/session`) with zero runtime `pg` imports (`web-runtime-no-pg` ESLint guard).
+  - Legacy Next.js backend modules (`web/app/api/*` except `/api/auth/[...all]`, `web/lib/db/*`, `web/db/migrations/`, `web/scripts/migrate.mjs`, `web/tests/integration/*`) have been deleted.
+  - `api-service/db/migrations/` (applied via `api-service/cmd/migrate`) is now the single source of truth for schema migrations.
+  - Real-PostGIS backend verification runs in `api-service/tests/integration/` (`S0`–`S7`, `make -C api-service itest` and `make -C api-service itest-cover` with `GOCOVERDIR`).
 
 ## Rejected Options
 
@@ -54,13 +57,13 @@ Cutover uses Next.js `beforeFiles` rewrites in `web/next.config.ts` controlled b
 
 | Risk | Mitigation | Residual Exposure |
 | --- | --- | --- |
-| Schema drift between `web/db/migrations/` and `api-service/db/migrations/` | Migrations are append-only and must stay byte-identical across both directories until `web/` DB access is retired. | Requires reviewer discipline until migration ownership consolidates. |
-| Behavioral drift during dual-run cutover | Black-box real-PostGIS integration suite (`api-service/tests/integration/`, scenarios S0–S6) verifies every endpoint, header, trigger, and error code against live PostGIS. | Edge cases outside S0–S6 require staging soak verification before deleting legacy `web/app/api/*` routes. |
-| In-memory rate limiter split across containers | Single-instance deployment matches ADR-0006; once `API_SERVICE_URL` is enabled, all product API traffic hits `api-service`'s single in-memory limiter. | Multi-instance horizontal scaling will still require a shared store (ADR-0006). |
+| Schema drift between duplicate migration directories | Resolved in Phase 2 (Epic #838): `web/db/migrations/` deleted; `api-service/db/migrations/` (applied via `api-service/cmd/migrate`) is the sole migration source of truth. | Standard migration immutability discipline. |
+| Behavioral drift after cutover | Black-box real-PostGIS integration suite (`api-service/tests/integration/`, scenarios `S0`–`S7` + `itest-cover` `GOCOVERDIR`) verifies every endpoint, header, trigger, concurrency edge, and error code against live PostGIS in CI (`api-service-gate`). | External live provider round-trips (Google Places, real OAuth) remain staging-verified. |
+| In-memory rate limiter split across containers | Single-instance deployment matches ADR-0006; all product API traffic hits `api-service`'s single in-memory limiter. | Multi-instance horizontal scaling will still require a shared store (ADR-0006). |
 | Additional container to operate | `api-service/dockerfile` builds a small static binary; `api-service/tests/integration/` and `make -C api-service ci` gate every change. | One extra service in Dokploy compose and health monitoring. |
 
 ## Verification
 
 - `make -C api-service ci` — `fmt-check` (`goimports` + `gofmt`), `golangci-lint`, `scripts/lint-comprehensive.sh`, `go build ./...`, and `go test -race -cover ./...`.
-- `make -C api-service itest` — black-box compiled-binary integration suite (`api-service/tests/integration/`, S0–S6) against Docker PostGIS with all 35 migrations and in-memory HTTP stubs for external Workers/Turnstile.
-- `web/next.config.ts` `rewrites()` — verified proxy routing of `/api/*` (excluding `/api/auth/*`) when `API_SERVICE_URL` is configured.
+- `make -C api-service itest` / `make -C api-service itest-cover` — black-box compiled-binary integration suite (`api-service/tests/integration/`, `S0`–`S7`) against Docker PostGIS with all 35 migrations and in-memory HTTP stubs for external Workers/Turnstile.
+- `web/next.config.ts` `rewrites()` — verified proxy routing of `/api/*` (excluding `/api/auth/*`) to `API_SERVICE_URL`, with `web-runtime-no-pg` enforcing zero runtime Postgres access in `web/`.

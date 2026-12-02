@@ -14,6 +14,7 @@ Quick-reference mapping of CoffeeMode Go API conventions to their automated enfo
 | Context keys | Typed private keys (`util/context.go`, `common/meta`); never raw string keys | `revive` (`context-keys-type`) + `scripts/lint-comprehensive.sh` (#5) |
 | Service docs | Every `service/<domain>/` package must have a `README.md` | `scripts/lint-comprehensive.sh` (#6) |
 | Parallel test safety | Tests calling `t.Parallel()` must not mutate global `config.AppConfig` | `scripts/lint-comprehensive.sh` (#7) |
+| File size | Production `.go` files `<= 400` lines (split by concern in same commit) | Spec 0009 §3 / code review |
 | Function size | `<= 80` lines and `<= 50` statements per function | `.golangci.yml` (`funlen`) |
 | Complexity | Cyclomatic `<= 15`, cognitive `<= 20` | `.golangci.yml` (`gocyclo`, `gocognit`) |
 | Duplication | Token threshold `100` | `.golangci.yml` (`dupl`) |
@@ -100,7 +101,9 @@ make -C api-service fmt          # Format with goimports + gofmt
 make -C api-service lint         # golangci-lint + scripts/lint-comprehensive.sh
 make -C api-service lint-fix     # Auto-fix formatting and fixable lint issues
 make -C api-service ci           # Full static quality + race-enabled unit test gate
-make -C api-service itest        # Black-box integration suite against real PostGIS
+make -C api-service itest        # Black-box integration suite (S0-S7) against real PostGIS
+make -C api-service itest-cover  # Integration suite with GOCOVERDIR binary coverage report
+go -C api-service run ./cmd/migrate # Apply embedded SQL migrations against DATABASE_URL
 ```
 
 ## Intentional Exclusions

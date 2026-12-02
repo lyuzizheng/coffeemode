@@ -2,6 +2,7 @@
 
 import { cookies, headers } from "next/headers";
 
+import { apiFetch } from "@/lib/api-client";
 import { logError } from "@/lib/observability/server-log";
 import {
   getConfiguredOrigin,
@@ -10,7 +11,6 @@ import {
 } from "@/lib/security/origin";
 import { callAuthService, clientHintHeaders, forwardSetCookies } from "./auth-service-client";
 import { sessionCookieNames, VIEWER_COOKIE } from "./env";
-import { deleteSessionRecord, findLiveSession, sessionTokenFromCookieHeader } from "./session-store";
 
 /**
  * Sign-out entry point (BRAWUKA-1082: the standalone auth service owns the
@@ -18,10 +18,9 @@ import { deleteSessionRecord, findLiveSession, sessionTokenFromCookieHeader } fr
  * browser must receive the auth service's state cookie on a navigation
  * response, which a server action cannot guarantee.
  *
- * Sign-out is safe through this action because it does not depend on copied
- * service cookies: the fallback deletes the session row and the browser
- * cookies itself, so the very next request is anonymous even when the auth
- * service is unreachable.
+ * Sign-out calls `auth-service` to revoke the session and always clears the
+ * browser cookies locally, so the very next request is anonymous even if the
+ * auth service is unreachable.
  */
 
 // Registry lives in ./providers (BRAWUKA-789) so the server action, the
@@ -55,7 +54,7 @@ export async function signOut(
     const protoHost = getProtoHost(requestHeaders);
     return protoHost && isAllowedOrigin(protoHost) ? protoHost : null;
   })();
-  let serviceSignedOut = false;
+  let revoked = false;
   try {
     const response = await callAuthService("/api/auth/sign-out", {
       method: "POST",
@@ -67,26 +66,24 @@ export async function signOut(
     });
     if (response.ok) {
       forwardSetCookies(response, cookieStore);
-      serviceSignedOut = true;
+      revoked = true;
     } else {
       logError({ route: "auth signOut", error: `auth service ${response.status}` });
     }
   } catch (error) {
-    // Sign-out must never depend on the auth service being reachable: a user
-    // stranded with a live browser session when the container is down is a
-    // security bug, not an availability trade-off.
+    // Sign-out must never depend on the auth service being reachable: clear
+    // the browser cookies below so the user is not stranded in a signed-in UI.
     logError({ route: "auth signOut fallback", error });
   }
 
-  if (!serviceSignedOut) {
-    const token = sessionTokenFromCookieHeader(requestHeaders.get("cookie"));
-    if (token) {
-      try {
-        const session = await findLiveSession(token);
-        if (session) await deleteSessionRecord(session.id);
-      } catch (error) {
-        logError({ route: "auth signOut local delete", error });
-      }
+  if (!revoked && requestHeaders.get("cookie")) {
+    try {
+      await apiFetch("/api/session", {
+        method: "DELETE",
+        requestHeaders,
+      });
+    } catch (error) {
+      logError({ route: "auth signOut api-service fallback", error });
     }
   }
 

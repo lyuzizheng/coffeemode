@@ -4,10 +4,7 @@ package profile
 
 import (
 	"context"
-	"math"
-	"strings"
 	"time"
-	"unicode"
 
 	"coffeemode-api/common/errs"
 	"coffeemode-api/config"
@@ -16,7 +13,6 @@ import (
 	serviceimages "coffeemode-api/service/images"
 	servicestats "coffeemode-api/service/stats"
 	"coffeemode-api/util"
-	"coffeemode-api/util/cities"
 	"coffeemode-api/util/validation"
 )
 
@@ -40,7 +36,7 @@ type IdentityInput struct {
 type Service interface {
 	GetProfile(ctx context.Context, userID string) (*dto.GetProfileResponse, error)
 	UpdateProfile(ctx context.Context, userID string, patch PatchInput) (*dto.UpdateProfileResponse, error)
-	UpdateRaw(ctx context.Context, userID string, fields dalprofile.UpdateFields) (*dto.UserProfile, error)
+	MarkOnboarded(ctx context.Context, userID string, lat, lng float64, cityID *string) error
 	ListCafes(ctx context.Context, userID string, limit int, cursor string) (*dto.UserCafesPage, error)
 	ListCheckIns(ctx context.Context, userID string, limit int, cursor string) (*dto.UserCheckInsPage, error)
 	GetExport(ctx context.Context, userID string) (*dto.ProfileExportBundle, error)
@@ -143,112 +139,39 @@ func (s *serviceImpl) UpdateProfile(
 	return &dto.UpdateProfileResponse{Profile: ToUserProfile(updated)}, nil
 }
 
-// UpdateRaw writes pre-validated profile fields directly (used by onboarding locate).
-func (s *serviceImpl) UpdateRaw(
+// MarkOnboarded persists onboarding location, onboarded=true, and optional resolved city
+// (clearing any stale reverse-geocoded display name when city updates).
+func (s *serviceImpl) MarkOnboarded(
 	ctx context.Context,
 	userID string,
-	fields dalprofile.UpdateFields,
-) (*dto.UserProfile, error) {
+	lat, lng float64,
+	cityID *string,
+) error {
 	if !validation.IsValidUUID(userID) {
-		return nil, errs.New(errs.CodeProfileNotFound, "")
+		return errs.New(errs.CodeProfileNotFound, "")
+	}
+	onboarded := true
+	latVal, lngVal := lat, lng
+	fields := dalprofile.UpdateFields{
+		Onboarded: &onboarded,
+		LastLat:   &latVal,
+		LastLng:   &lngVal,
+	}
+	if cityID != nil && *cityID != "" {
+		cid := *cityID
+		fields.CurrentCity = &cid
+		// BRAWUKA-696: clear any stale reverse-geocoded display name when city updates.
+		fields.CurrentCityNameSet = true
+		fields.CurrentCityName = nil
 	}
 	updated, found, err := s.repo.UpdateProfile(ctx, userID, fields)
 	if err != nil {
-		return nil, err
-	}
-	if !found || updated == nil {
-		return nil, errs.New(errs.CodeProfileNotFound, "")
-	}
-	return ToUserProfile(updated), nil
-}
-
-func isLaunchCityID(id string) bool {
-	for _, c := range cities.Launch {
-		if c.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func rederiveCurrentCity(currentCity string, loc *dto.Coordinates) string {
-	if isLaunchCityID(currentCity) {
-		return currentCity
-	}
-	if loc == nil {
-		return ""
-	}
-	res := cities.ResolveLocatedCity(loc.Lat, loc.Lng, config.ProductConfig.Onboarding.CityCoverageKm)
-	if res.City == nil {
-		return ""
-	}
-	return res.City.ID
-}
-
-func (s *serviceImpl) resolveCityPatch(ctx context.Context, userID string, patch *PatchInput) error {
-	needsProfile := patch.CurrentCityNameSet || (patch.CurrentCity != nil && patch.LastLocation == nil)
-	existing, err := s.loadProfileIfNeeded(ctx, userID, needsProfile)
-	if err != nil {
 		return err
 	}
-	applyDerivedCity(patch, existing)
-	normalizeCityName(patch, existing)
+	if !found || updated == nil {
+		return errs.New(errs.CodeProfileNotFound, "")
+	}
 	return nil
-}
-
-func (s *serviceImpl) loadProfileIfNeeded(
-	ctx context.Context,
-	userID string,
-	needed bool,
-) (*dalprofile.ProfileRow, error) {
-	if !needed {
-		return nil, nil //nolint:nilnil // caller only inspects existing when needed is true
-	}
-	existing, found, err := s.repo.GetProfile(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	if !found || existing == nil {
-		return nil, errs.New(errs.CodeProfileNotFound, "")
-	}
-	return existing, nil
-}
-
-func applyDerivedCity(patch *PatchInput, existing *dalprofile.ProfileRow) {
-	if patch.CurrentCity == nil {
-		return
-	}
-	loc := patch.LastLocation
-	if loc == nil && existing != nil && existing.HasLastLocation {
-		loc = &dto.Coordinates{Lat: existing.LastLat, Lng: existing.LastLng}
-	}
-	derived := rederiveCurrentCity(*patch.CurrentCity, loc)
-	if derived == "" {
-		patch.CurrentCity = nil
-		patch.CurrentCityNameSet = false
-		patch.CurrentCityName = nil
-		return
-	}
-	patch.CurrentCity = &derived
-	patch.CurrentCityNameSet = true
-	if isLaunchCityID(derived) {
-		patch.CurrentCityName = nil
-	}
-}
-
-func normalizeCityName(patch *PatchInput, existing *dalprofile.ProfileRow) {
-	if !patch.CurrentCityNameSet {
-		return
-	}
-	finalCity := ""
-	if patch.CurrentCity != nil {
-		finalCity = *patch.CurrentCity
-	} else if existing != nil {
-		finalCity = existing.CurrentCity
-	}
-	if finalCity == "" || isLaunchCityID(finalCity) {
-		patch.CurrentCityName = nil
-	}
 }
 
 // ListCafes returns cursor-paginated distinct cafes visited by the user.
@@ -357,143 +280,6 @@ func (s *serviceImpl) ListCheckIns(
 		})
 	}
 	return &dto.UserCheckInsPage{Items: items, NextCursor: nextCursor}, nil
-}
-
-// ParseProfileCursor decodes "<timestamp>_<uuid>" or returns 400 invalid_cursor.
-func ParseProfileCursor(cursor string) (*dalprofile.Cursor, error) {
-	parts := strings.Split(cursor, "_")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return nil, errs.New(errs.CodeInvalidCursor, "invalid cursor")
-	}
-	if !validation.IsValidUUID(parts[1]) {
-		return nil, errs.New(errs.CodeInvalidCursor, "invalid cursor")
-	}
-	if _, err := time.Parse(time.RFC3339Nano, parts[0]); err != nil {
-		return nil, errs.New(errs.CodeInvalidCursor, "invalid cursor")
-	}
-	return &dalprofile.Cursor{VisitedAt: parts[0], ID: parts[1]}, nil
-}
-
-// ParseProfilePatch validates raw JSON map for PATCH /api/profile matching web/lib/validation/profile.ts.
-func ParseProfilePatch(raw map[string]any) (PatchInput, error) {
-	var patch PatchInput
-	count := 0
-
-	if v, ok := raw["displayName"]; ok {
-		s, err := parseDisplayName(v)
-		if err != nil {
-			return PatchInput{}, err
-		}
-		patch.DisplayName = &s
-		count++
-	}
-	if v, ok := raw["currentCity"]; ok {
-		s, err := parseCurrentCity(v)
-		if err != nil {
-			return PatchInput{}, err
-		}
-		patch.CurrentCity = &s
-		count++
-	}
-	if v, ok := raw["currentCityName"]; ok {
-		s, hasValue, err := parseCurrentCityName(v)
-		if err != nil {
-			return PatchInput{}, err
-		}
-		patch.CurrentCityNameSet = true
-		if hasValue {
-			patch.CurrentCityName = &s
-		}
-		count++
-	}
-	if v, ok := raw["onboarded"]; ok {
-		b, okBool := v.(bool)
-		if !okBool {
-			return PatchInput{}, errs.New(errs.CodeInvalidOnboarded, "")
-		}
-		patch.Onboarded = &b
-		count++
-	}
-	if v, ok := raw["lastLocation"]; ok {
-		loc, err := parseLastLocation(v)
-		if err != nil {
-			return PatchInput{}, err
-		}
-		patch.LastLocation = loc
-		count++
-	}
-
-	if count == 0 {
-		return PatchInput{}, errs.New(errs.CodeEmptyPatch, "")
-	}
-	return patch, nil
-}
-
-func parseDisplayName(v any) (string, error) {
-	s, ok := v.(string)
-	if !ok {
-		return "", errs.New(errs.CodeInvalidDisplayName, "")
-	}
-	trimmed := strings.TrimSpace(s)
-	n := len([]rune(trimmed))
-	if n == 0 || n > config.ProductConfig.Profile.DisplayNameMaxChars {
-		return "", errs.New(errs.CodeDisplayNameLength, "")
-	}
-	return trimmed, nil
-}
-
-func parseCurrentCity(v any) (string, error) {
-	s, ok := v.(string)
-	if !ok {
-		return "", errs.New(errs.CodeInvalidCurrentCity, "")
-	}
-	trimmed := strings.ToLower(strings.TrimSpace(s))
-	n := len([]rune(trimmed))
-	if n == 0 || n > config.ProductConfig.Validation.ProfileCityMaxChars {
-		return "", errs.New(errs.CodeInvalidCurrentCity, "")
-	}
-	return trimmed, nil
-}
-
-func stripCityNameControl(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) ||
-			unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
-			return -1
-		}
-		return r
-	}, s)
-}
-
-func parseCurrentCityName(v any) (string, bool, error) {
-	if v == nil {
-		return "", false, nil
-	}
-	s, ok := v.(string)
-	if !ok {
-		return "", false, errs.New(errs.CodeInvalidCurrentCityName, "")
-	}
-	cleaned := strings.TrimSpace(stripCityNameControl(s))
-	n := len([]rune(cleaned))
-	if n == 0 || n > config.ProductConfig.Validation.ProfileCityNameMaxChars {
-		return "", false, errs.New(errs.CodeInvalidCurrentCityName, "")
-	}
-	return cleaned, true, nil
-}
-
-func parseLastLocation(v any) (*dto.Coordinates, error) {
-	obj, ok := v.(map[string]any)
-	if !ok || obj == nil {
-		return nil, errs.New(errs.CodeInvalidLastLocation, "")
-	}
-	lat, latOK := obj["lat"].(float64)
-	lng, lngOK := obj["lng"].(float64)
-	if !latOK || !lngOK || math.IsNaN(lat) || math.IsInf(lat, 0) ||
-		math.IsNaN(lng) || math.IsInf(lng, 0) ||
-		math.Abs(lat) > 90 || math.Abs(lng) > 180 {
-		return nil, errs.New(errs.CodeInvalidLastLocation, "")
-	}
-	return &dto.Coordinates{Lat: lat, Lng: lng}, nil
 }
 
 func clampProfileLimit(limit int) int {

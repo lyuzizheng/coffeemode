@@ -15,4 +15,4 @@ Use this workflow when improving CoffeeMode's code structure, module boundaries,
 
 - One production-code writer; no concurrent structural edits.
 - No speculative abstractions, framework swaps, or dependency additions without a failing case they solve.
-- Public API boundaries (route handlers, POI service contract, R2 paths) change only with a spec update in the same change.
+- Public API boundaries (`api-service/` Hertz handlers, POI service contract, R2 paths, and `web/` auth passthrough) change only with a spec update in the same change.

@@ -22,10 +22,10 @@ One or two sentences describing the problem.
 
 ## Affected area
 
-- [ ] `web/` Next.js app
-- [ ] `web/db/migrations`
-- [ ] `web/app/api`
-- [ ] `web/lib`
+- [ ] `web/` Next.js frontend
+- [ ] `api-service/` Go API backend
+- [ ] `api-service/db/migrations`
+- [ ] `auth-service/` Better Auth service
 - [ ] `poi-service`
 - [ ] `image-service`
 - [ ] `docs/specs` or `docs/adr`
@@ -49,8 +49,8 @@ What happens now. Include error messages, logs, or screenshots.
 
 Please link to the specific files and line ranges. Example:
 
-- `web/lib/db/checkins.ts:12-37`
-- `web/db/migrations/0001_init.sql:27-35`
+- `api-service/service/checkins/service.go:12-37`
+- `api-service/db/migrations/0001_init.up.sql:27-35`
 - `poi-service/src/store.ts:117-154`
 
 If this contradicts a spec or ADR, link to it (e.g. `docs/specs/0001-nextjs-migration.md`).

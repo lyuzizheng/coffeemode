@@ -9,7 +9,7 @@
 // invisible to gate 1 (parity only compares catalog key sets). The data layer
 // emits decidable markers; the UI renders the catalog copy. Comments are ignored —
 // only string literals count.
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -87,7 +87,7 @@ function cjkLiterals(file) {
 }
 
 const offenders = [];
-const dataLayerFiles = listSourceFiles(DATA_LAYER_DIR);
+const dataLayerFiles = existsSync(DATA_LAYER_DIR) ? listSourceFiles(DATA_LAYER_DIR) : [];
 for (const file of dataLayerFiles) {
   for (const hit of cjkLiterals(file)) {
     offenders.push(`${relative(root, file)}:${hit.line}: ${JSON.stringify(hit.text)}`);

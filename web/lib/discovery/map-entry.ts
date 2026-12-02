@@ -14,6 +14,7 @@ import "server-only";
  */
 import { cache } from "react";
 import { headers } from "next/headers";
+import { fetchApiConfig, fetchProfileAndStats } from "@/lib/api-client";
 import { profileFromUser } from "@/lib/auth/profiles";
 import type { SessionUser } from "@/lib/auth/session-user";
 import {
@@ -24,9 +25,7 @@ import { getCurrentUser } from "@/lib/auth/get-user";
 import { canVerifySessions } from "@/lib/auth/env";
 import { appConfig } from "@/lib/config";
 import { detectIpCity, findCity, type CityInfo, type Coordinates } from "@/lib/cities";
-import { getProfile } from "@/lib/db/profile";
 import type { UserProfileDto } from "@/types/profile-dto";
-import { getMapKitConfig } from "@/lib/places/mapkit";
 
 export interface MapEntryProps {
   /** IP-detected launch city (DG128); null → no detection line. */
@@ -52,33 +51,39 @@ export interface MapEntryProps {
 }
 
 /**
- * Session + profile fetch with graceful degradation: auth or Postgres
- * outages degrade to the signed-out/anonymous view instead of a 500.
+ * Session + profile fetch with graceful degradation: upstream outages degrade
+ * to the signed-out/anonymous view instead of a 500.
  * `cache()` dedupes it across the cafe lookup, generateMetadata, and
  * loadMapEntry within one request.
- *
- * BRAWUKA-644: on /cafes/[id] the proxy already verified the session and
- * forwards the identity on x-verified-user — reuse it so a signed-in page
- * view costs ONE session read, not two. Absent/malformed header (every other
- * route, or a proxy-side verification failure) falls back to a local read.
  */
 export const loadMapSession = cache(
   async (): Promise<{ user: SessionUser | null; profile: UserProfileDto | null }> => {
     if (!canVerifySessions()) return { user: null, profile: null };
-    let user = decodeVerifiedUser((await headers()).get(VERIFIED_USER_HEADER));
+    const requestHeaders = await headers();
+    let user = decodeVerifiedUser(requestHeaders.get(VERIFIED_USER_HEADER));
     if (user === undefined) {
       user = await getCurrentUser();
     }
     if (!user) return { user: null, profile: null };
     try {
-      return { user, profile: await getProfile(user.id) };
+      const res = await fetchProfileAndStats({ requestHeaders });
+      return { user, profile: res.ok ? (res.data?.profile ?? null) : null };
     } catch {
-      // Postgres unavailable: treat as anonymous — localStorage carries the
+      // Upstream unavailable: treat profile as absent — localStorage carries
       // onboarding state until the next signed-in visit merges it.
       return { user, profile: null };
     }
   },
 );
+
+const loadMapkitConfigured = cache(async (): Promise<boolean> => {
+  try {
+    const res = await fetchApiConfig({ requestHeaders: await headers() });
+    return res.ok ? Boolean(res.data?.mapkit_configured) : false;
+  } catch {
+    return false;
+  }
+});
 
 /**
  * Resolve the shared map-entry props. `centerOverride` is the deep-link
@@ -88,7 +93,10 @@ export const loadMapSession = cache(
 export async function loadMapEntry(centerOverride?: Coordinates): Promise<MapEntryProps> {
   // The IP detection is a header read — it never blocks render (DG128).
   const detectedCity = detectIpCity(await headers());
-  const { user, profile } = await loadMapSession();
+  const [{ user, profile }, mapkitConfigured] = await Promise.all([
+    loadMapSession(),
+    loadMapkitConfigured(),
+  ]);
   const profileCity = profile ? findCity(profile.currentCity) : null;
   const initialCenter =
     centerOverride ??
@@ -113,9 +121,6 @@ export async function loadMapEntry(centerOverride?: Coordinates): Promise<MapEnt
         }
       : undefined,
     accountInitial,
-    // DG143: MapKit readiness is request-time — APPLE_MAPKIT_* are runtime
-    // env in the Dokploy deploy; a build-time flag would bake false into
-    // the image.
-    mapkitConfigured: getMapKitConfig() !== null,
+    mapkitConfigured,
   };
 }

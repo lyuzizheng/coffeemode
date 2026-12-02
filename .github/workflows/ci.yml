@@ -119,15 +119,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Generated-artifact freshness (BRAWUKA-746). `--check` re-renders the
-      # module in memory and compares it byte-for-byte, so a stale
-      # `web/lib/api/rate-limit-buckets.generated.ts` fails here instead of
-      # being silently regenerated; the step is pinned by
-      # `.agents/scripts/check-ci-workflow.sh`.
-      - name: Generated rate-limit buckets are fresh
-        run: npm run check:buckets
-
-      # Same freshness contract for the CDN edge rule (BRAWUKA-821):
+      # Freshness contract for the CDN edge rule (BRAWUKA-821):
       # `deploy/dokploy/{cache-rules,cloudflare-cache-rules}.json` are
       # generated from `web/config/app.yaml` seo.shellCache via
       # web/lib/cache-policy.ts —
@@ -140,9 +132,6 @@ jobs:
 
       - name: Structure guard (budgets, duplication, layer boundaries, exemption ratchet)
         run: npm run check:structure
-
-      - name: Route guard (apiRoute/origin allowlists, spec 0009 §5 / spec 0011 D5)
-        run: npm run check:guards
 
       - name: Lint
         run: npm run lint
@@ -207,10 +196,21 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.6"
+          cache-dependency-path: api-service/go.sum
+
+      - name: Build Go api-service
+        working-directory: api-service
+        run: go build -o /tmp/coffeemode-api .
+
       - name: Install dependencies
         run: npm ci
 
       - name: Build
+        env:
+          API_SERVICE_URL: http://127.0.0.1:8010
         run: npm run build
 
       - name: Cache Playwright browsers
@@ -224,28 +224,94 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install chromium
 
+      - name: Start api-service (open mode for desktop smoke)
+        working-directory: .
+        run: |
+          DATABASE_URL="postgres://coffeemode:coffeemode@localhost:5432/coffeemode?sslmode=disable" \
+            ENVIRONMENT="testing" \
+            SERVER_PORT="127.0.0.1:8010" \
+            SITE_URL="http://127.0.0.1:3000" \
+            TURNSTILE_SECRET_KEY="ci-e2e-turnstile-secret" \
+            RUN_MIGRATIONS_ON_BOOT="true" \
+            APP_CONFIG_PATH="$PWD/web/config/app.yaml" \
+            RATE_LIMITS_CONFIG_PATH="$PWD/web/config/rate-limits.yaml" \
+            BETA_MODE="0" \
+            nohup /tmp/coffeemode-api > /tmp/api-service.log 2>&1 &
+          echo $! > /tmp/api-service.pid
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8010/ping >/dev/null; then exit 0; fi
+            sleep 0.25
+          done
+          cat /tmp/api-service.log
+          exit 1
+
       - name: E2E MVP smoke suite
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
           # Ephemeral CI database: the fail-closed seed guard (BRAWUKA-216) needs an explicit opt-in to seed it.
           ALLOW_SEED_DEV_DB: "1"
-          BETTER_AUTH_URL: http://localhost:3000
+          E2E_PORT: "3000"
+          API_SERVICE_URL: http://127.0.0.1:8010
+          BETTER_AUTH_URL: http://127.0.0.1:3000
           AUTH_SERVICE_URL: http://localhost:3001
         run: npm run test:e2e
+
+      - name: Restart api-service (fresh buckets for mobile subset)
+        working-directory: .
+        run: |
+          if [ -f /tmp/api-service.pid ]; then kill "$(cat /tmp/api-service.pid)" 2>/dev/null || true; sleep 0.3; fi
+          DATABASE_URL="postgres://coffeemode:coffeemode@localhost:5432/coffeemode?sslmode=disable" \
+            ENVIRONMENT="testing" \
+            SERVER_PORT="127.0.0.1:8010" \
+            SITE_URL="http://127.0.0.1:3000" \
+            TURNSTILE_SECRET_KEY="ci-e2e-turnstile-secret" \
+            APP_CONFIG_PATH="$PWD/web/config/app.yaml" \
+            RATE_LIMITS_CONFIG_PATH="$PWD/web/config/rate-limits.yaml" \
+            BETA_MODE="0" \
+            nohup /tmp/coffeemode-api > /tmp/api-service.log 2>&1 &
+          echo $! > /tmp/api-service.pid
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8010/ping >/dev/null; then exit 0; fi
+            sleep 0.25
+          done
+          cat /tmp/api-service.log
+          exit 1
 
       - name: E2E mobile viewport subset
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
           ALLOW_SEED_DEV_DB: "1"
           E2E_VIEWPORT: mobile
-          BETTER_AUTH_URL: http://localhost:3000
+          E2E_PORT: "3000"
+          API_SERVICE_URL: http://127.0.0.1:8010
+          BETTER_AUTH_URL: http://127.0.0.1:3000
           AUTH_SERVICE_URL: http://localhost:3001
         run: npm run test:e2e
+
+      - name: Restart api-service (closed-beta mode for beta-gate E2E)
+        working-directory: .
+        run: |
+          if [ -f /tmp/api-service.pid ]; then kill "$(cat /tmp/api-service.pid)" 2>/dev/null || true; sleep 0.3; fi
+          DATABASE_URL="postgres://coffeemode:coffeemode@localhost:5432/coffeemode?sslmode=disable" \
+            ENVIRONMENT="testing" \
+            SERVER_PORT="127.0.0.1:8010" \
+            APP_CONFIG_PATH="$PWD/web/config/app.yaml" \
+            RATE_LIMITS_CONFIG_PATH="$PWD/web/config/rate-limits.yaml" \
+            BETA_MODE="1" \
+            nohup /tmp/coffeemode-api > /tmp/api-service.log 2>&1 &
+          echo $! > /tmp/api-service.pid
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8010/ping >/dev/null; then exit 0; fi
+            sleep 0.25
+          done
+          cat /tmp/api-service.log
+          exit 1
 
       - name: Closed-beta gate E2E (anonymous / refused / admitted)
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
           ALLOW_SEED_DEV_DB: "1"
+          API_SERVICE_URL: http://127.0.0.1:8010
           BETTER_AUTH_URL: http://localhost:3000
           AUTH_SERVICE_URL: http://localhost:3001
         run: npm run test:e2e:beta
@@ -263,11 +329,31 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
+      - name: Restart api-service (open mode for Lighthouse CI)
+        working-directory: .
+        run: |
+          if [ -f /tmp/api-service.pid ]; then kill "$(cat /tmp/api-service.pid)" 2>/dev/null || true; sleep 0.3; fi
+          DATABASE_URL="postgres://coffeemode:coffeemode@localhost:5432/coffeemode?sslmode=disable" \
+            ENVIRONMENT="testing" \
+            SERVER_PORT="127.0.0.1:8010" \
+            APP_CONFIG_PATH="$PWD/web/config/app.yaml" \
+            RATE_LIMITS_CONFIG_PATH="$PWD/web/config/rate-limits.yaml" \
+            BETA_MODE="0" \
+            nohup /tmp/coffeemode-api > /tmp/api-service.log 2>&1 &
+          echo $! > /tmp/api-service.pid
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8010/ping >/dev/null; then exit 0; fi
+            sleep 0.25
+          done
+          cat /tmp/api-service.log
+          exit 1
+
       - name: Lighthouse CI performance budgets
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
           # Ephemeral CI database: the fail-closed seed guard (BRAWUKA-216) needs an explicit opt-in to seed it.
           ALLOW_SEED_DEV_DB: "1"
+          API_SERVICE_URL: http://127.0.0.1:8010
         run: npm run lhci
 
       - name: Upload Lighthouse CI report
@@ -319,7 +405,18 @@ jobs:
       - name: Install auth-service dependencies
         run: npm ci --prefix ../auth-service
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.6"
+          cache-dependency-path: api-service/go.sum
+
+      - name: Build Go api-service
+        working-directory: api-service
+        run: go build -o /tmp/coffeemode-api .
+
       - name: Build
+        env:
+          API_SERVICE_URL: http://127.0.0.1:8010
         run: npm run build
 
       - name: Cache Playwright browsers
@@ -333,6 +430,24 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install chromium
 
+      - name: Start api-service (closed-beta mode for auth E2E)
+        working-directory: .
+        run: |
+          DATABASE_URL="postgres://coffeemode:coffeemode@localhost:5432/coffeemode?sslmode=disable" \
+            ENVIRONMENT="testing" \
+            SERVER_PORT="127.0.0.1:8010" \
+            RUN_MIGRATIONS_ON_BOOT="true" \
+            APP_CONFIG_PATH="$PWD/web/config/app.yaml" \
+            RATE_LIMITS_CONFIG_PATH="$PWD/web/config/rate-limits.yaml" \
+            BETA_MODE="1" \
+            nohup /tmp/coffeemode-api > /tmp/api-service.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8010/ping >/dev/null; then exit 0; fi
+            sleep 0.25
+          done
+          cat /tmp/api-service.log
+          exit 1
+
       # Browser-level OAuth regression suite (BRAWUKA-1117): provider start
       # (state cookie + CSP form-action + PKCE), synthetic completion,
       # sign-out deletion, account switch, allowlist revocation.
@@ -340,6 +455,7 @@ jobs:
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
           ALLOW_SEED_DEV_DB: "1"
+          API_SERVICE_URL: http://127.0.0.1:8010
         run: npm run test:e2e:auth
 
       - name: Upload auth E2E artifacts
@@ -390,13 +506,41 @@ jobs:
       - name: Install auth-service dependencies
         run: npm ci --prefix ../auth-service
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.6"
+          cache-dependency-path: api-service/go.sum
+
+      - name: Build Go api-service
+        working-directory: api-service
+        run: go build -o /tmp/coffeemode-api .
+
       - name: Install Playwright Chromium
         run: npx playwright install chromium
+
+      - name: Start api-service (closed-beta mode for auth mutations)
+        working-directory: .
+        run: |
+          DATABASE_URL="postgres://coffeemode:coffeemode@localhost:5432/coffeemode?sslmode=disable" \
+            ENVIRONMENT="testing" \
+            SERVER_PORT="127.0.0.1:8010" \
+            RUN_MIGRATIONS_ON_BOOT="true" \
+            APP_CONFIG_PATH="$PWD/web/config/app.yaml" \
+            RATE_LIMITS_CONFIG_PATH="$PWD/web/config/rate-limits.yaml" \
+            BETA_MODE="1" \
+            nohup /tmp/coffeemode-api > /tmp/api-service.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8010/ping >/dev/null; then exit 0; fi
+            sleep 0.25
+          done
+          cat /tmp/api-service.log
+          exit 1
 
       - name: Mutation proof
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
           ALLOW_SEED_DEV_DB: "1"
+          API_SERVICE_URL: http://127.0.0.1:8010
         run: npm run test:e2e:auth:mutations
 
   integration-gate:
@@ -432,54 +576,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Start MinIO
-        working-directory: .
-        run: |
-          docker compose up -d --wait minio
-          docker compose run --rm minio-init
-
-      - name: Install image-service dependencies (for image round-trip)
-        working-directory: .
-        run: npm ci --prefix image-service
-
-      - name: Real Postgres integration tests
+      - name: Devops and real-DB contract tests
         env:
           DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-          BETTER_AUTH_URL: http://localhost:3000
-          AUTH_SERVICE_URL: http://localhost:3001
-        run: npm run test:integration
-
-
-      - name: Real Postgres user journey integration tests
-        env:
-          DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-        run: npm run test:integration:journey
-      - name: Real Postgres HTTP lifecycle integration tests
-        env:
-          DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-          BETTER_AUTH_URL: http://localhost:3000
-          AUTH_SERVICE_URL: http://localhost:3001
-        run: npm run test:integration:http
-      - name: Real MinIO/R2 image round-trip tests
-        env:
-          DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-        run: npm run test:integration:images
-
-      # The only coverage measurement left (BRAWUKA-682 retired the unit
-      # ratchet): it ratchets `lib/db/**` — the layer this job is about —
-      # alone (BRAWUKA-173).
-      - name: Real-DB coverage ratchet (lib/db)
-        env:
-          DATABASE_URL: postgres://coffeemode:coffeemode@localhost:5432/coffeemode
-        run: npm run test:coverage:integration
-
-      - name: Upload real-DB coverage report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-integration-report
-          path: web/coverage-integration
-          if-no-files-found: ignore
+          RUN_INTEGRATION: "1"
+        run: npm run test:devops
 
   auth-service-gate:
     needs: changes
@@ -526,6 +627,20 @@ jobs:
     needs: changes
     if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+        env:
+          POSTGRES_USER: coffeemode
+          POSTGRES_PASSWORD: coffeemode
+          POSTGRES_DB: coffeemode
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U coffeemode -d coffeemode"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
 
@@ -536,6 +651,11 @@ jobs:
 
       - name: Go API CI (format, lint, convention checks, build, race tests)
         run: make -C api-service ci
+
+      - name: Go API integration tests (real PostGIS)
+        env:
+          TEST_DATABASE_URL: postgres://coffeemode:coffeemode@127.0.0.1:5432/coffeemode?sslmode=disable
+        run: make -C api-service itest
 
   image-service-gate:
     needs: changes

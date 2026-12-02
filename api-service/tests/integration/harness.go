@@ -4,7 +4,6 @@ package integration
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"fmt"
 	"io"
@@ -15,14 +14,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"testing"
+	"syscall"
 	"time"
 
-	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
-
-	"coffeemode-api/dto"
-	"coffeemode-api/util"
 )
 
 const (
@@ -36,13 +31,17 @@ const (
 	DefaultTurnstileSecret = "itest-turnstile-secret"
 )
 
-// HarnessOptions customizes a Harness instance (e.g. BETA_MODE, rate-limit config).
+// HarnessOptions customizes a Harness instance (e.g. BETA_MODE, rate-limit config, MapKit credentials).
 type HarnessOptions struct {
 	BetaMode             string
 	CacheEnabled         *bool
 	TurnstileSecret      string
 	RateLimitsConfigPath string
 	AppConfigPath        string
+	MapKitTeamID         string
+	MapKitKeyID          string
+	MapKitPrivateKey     string
+	MapKitOrigin         string
 }
 
 // SeededUser holds an inserted auth_user + auth_session + profiles row set.
@@ -74,6 +73,14 @@ var (
 	cachedBinPath string
 	buildBinErr   error
 )
+
+// CleanupBinary removes the temporary compiled server binary built by ensureServerBinary.
+func CleanupBinary() {
+	if cachedBinPath != "" {
+		_ = os.Remove(cachedBinPath)
+		cachedBinPath = ""
+	}
+}
 
 // NewHarness starts in-memory stubs, connects to PostGIS, builds (once per test
 // process) and spawns the compiled api-service binary on an ephemeral port, and
@@ -140,11 +147,22 @@ func NewHarness(opts ...HarnessOptions) (*Harness, error) {
 	return h, nil
 }
 
-// Close tears down the server process, DB pool, log file, and in-memory stubs.
+// Close gracefully stops the server process (SIGTERM with 5s timeout before Kill so
+// -cover binaries flush GOCOVERDIR cleanly), then tears down DB, log file, and stubs.
 func (h *Harness) Close() {
 	if h.ServerCmd != nil && h.ServerCmd.Process != nil {
-		_ = h.ServerCmd.Process.Kill()
-		_, _ = h.ServerCmd.Process.Wait()
+		done := make(chan struct{})
+		go func() {
+			_, _ = h.ServerCmd.Process.Wait()
+			close(done)
+		}()
+		_ = h.ServerCmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			_ = h.ServerCmd.Process.Kill()
+			<-done
+		}
 	}
 	if h.serverLogFile != nil {
 		_ = h.serverLogFile.Close()
@@ -163,217 +181,6 @@ func (h *Harness) Close() {
 		h.TurnstileStub.Close()
 	}
 }
-
-// MustTruncateAll truncates all transactional tables in FK-safe order while
-// preserving the seeded CafeMood service account profile row.
-func (h *Harness) MustTruncateAll(ctx context.Context) error {
-	tables := []string{
-		"checkin_likes",
-		"checkins",
-		"navigations",
-		"cafes",
-		"image_upload_intents",
-		"helpful_ranking_entries",
-		"helpful_ranking_runs",
-		"profile_city_backfill_audit",
-		"beta_allowlist",
-		"runtime_config",
-		"auth_session",
-		"auth_account",
-		"auth_verification",
-		"auth_user",
-	}
-	stmt := fmt.Sprintf("TRUNCATE %s RESTART IDENTITY CASCADE", strings.Join(tables, ", "))
-	if _, err := h.DB.ExecContext(ctx, stmt); err != nil {
-		return fmt.Errorf("truncate transactional tables: %w", err)
-	}
-	if _, err := h.DB.ExecContext(ctx, "DELETE FROM profiles WHERE id <> $1", ServiceAccountID); err != nil {
-		return fmt.Errorf("delete non-service profiles: %w", err)
-	}
-	if _, err := h.DB.ExecContext(
-		ctx,
-		`INSERT INTO profiles (id, display_name) VALUES ($1, 'CafeMood') ON CONFLICT (id) DO NOTHING`,
-		ServiceAccountID,
-	); err != nil {
-		return fmt.Errorf("ensure service account profile: %w", err)
-	}
-	return nil
-}
-
-// SeedUserSession inserts real auth_user, auth_session, profiles, and optional
-// beta_allowlist rows and returns a ready-to-use SeededUser.
-func (h *Harness) SeedUserSession(ctx context.Context, email, displayName string, allowBeta bool) (*SeededUser, error) {
-	return h.seedUserWithExpiry(ctx, email, displayName, allowBeta, time.Now().UTC().Add(24*time.Hour))
-}
-
-// SeedExpiredSession inserts a user whose auth_session is already expired.
-func (h *Harness) SeedExpiredSession(ctx context.Context, email, displayName string) (*SeededUser, error) {
-	return h.seedUserWithExpiry(ctx, email, displayName, true, time.Now().UTC().Add(-1*time.Hour))
-}
-
-func (h *Harness) seedUserWithExpiry(
-	ctx context.Context,
-	email, displayName string,
-	allowBeta bool,
-	expiresAt time.Time,
-) (*SeededUser, error) {
-	userID := uuid.NewString()
-	normEmail := strings.ToLower(strings.TrimSpace(email))
-	if displayName == "" {
-		displayName = "Test User"
-	}
-	sessionToken := "tok_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-
-	if _, err := h.DB.ExecContext(
-		ctx,
-		`INSERT INTO auth_user (id, name, email, email_verified) VALUES ($1, $2, $3, true)`,
-		userID, displayName, normEmail,
-	); err != nil {
-		return nil, fmt.Errorf("insert auth_user: %w", err)
-	}
-	if _, err := h.DB.ExecContext(
-		ctx,
-		`INSERT INTO auth_session (expires_at, token, user_id) VALUES ($1, $2, $3)`,
-		expiresAt, sessionToken, userID,
-	); err != nil {
-		return nil, fmt.Errorf("insert auth_session: %w", err)
-	}
-	if _, err := h.DB.ExecContext(
-		ctx,
-		`INSERT INTO profiles (id, display_name) VALUES ($1, $2)`,
-		userID, displayName,
-	); err != nil {
-		return nil, fmt.Errorf("insert profiles: %w", err)
-	}
-	if allowBeta {
-		if _, err := h.DB.ExecContext(
-			ctx,
-			`INSERT INTO beta_allowlist (email) VALUES ($1) ON CONFLICT (email) DO NOTHING`,
-			normEmail,
-		); err != nil {
-			return nil, fmt.Errorf("insert beta_allowlist: %w", err)
-		}
-	}
-
-	return &SeededUser{
-		UserID:       userID,
-		Email:        normEmail,
-		DisplayName:  displayName,
-		SessionToken: sessionToken,
-		CookieHeader: "cm_auth.session_token=" + sessionToken,
-	}, nil
-}
-
-// OriginHeader returns a same-origin header map matching the harness BaseURL.
-func (h *Harness) OriginHeader() map[string]string {
-	return map[string]string{"Origin": h.BaseURL}
-}
-
-// DoJSON sends an HTTP request with optional JSON body and headers, returning
-// the response and fully read response body.
-func (h *Harness) DoJSON(
-	t *testing.T,
-	method, path string,
-	body any,
-	headers map[string]string,
-) (*http.Response, []byte) {
-	t.Helper()
-
-	var bodyReader io.Reader = http.NoBody
-	if body != nil {
-		raw, err := util.MarshalToBytes(body)
-		if err != nil {
-			t.Fatalf("DoJSON marshal body: %v", err)
-		}
-		bodyReader = bytes.NewReader(raw)
-	}
-
-	req, err := http.NewRequestWithContext(t.Context(), method, h.BaseURL+path, bodyReader)
-	if err != nil {
-		t.Fatalf("DoJSON NewRequest %s %s: %v", method, path, err)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-
-	resp, err := h.HTTPClient.Do(req)
-	if err != nil {
-		t.Fatalf("DoJSON %s %s: %v", method, path, err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("DoJSON read body %s %s: %v", method, path, err)
-	}
-	return resp, respBody
-}
-
-// DoWithCookie sends an HTTP request with Cookie, same-origin Origin header
-// (for mutating methods unless overridden), and optional extra headers.
-func (h *Harness) DoWithCookie(
-	t *testing.T,
-	method, path, cookie string,
-	body any,
-	extraHeaders map[string]string,
-) (*http.Response, []byte) {
-	t.Helper()
-
-	headers := make(map[string]string, len(extraHeaders)+2)
-	if method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete {
-		headers["Origin"] = h.BaseURL
-	}
-	if cookie != "" {
-		headers["Cookie"] = cookie
-	}
-	for k, v := range extraHeaders {
-		headers[k] = v
-	}
-	return h.DoJSON(t, method, path, body, headers)
-}
-
-// DecodeJSON unmarshals data into target using sonic (coffeemode-api/util).
-func DecodeJSON(t *testing.T, data []byte, target any) {
-	t.Helper()
-	if err := util.Unmarshal(data, target); err != nil {
-		t.Fatalf("DecodeJSON failed: %v\nraw body: %s", err, string(data))
-	}
-}
-
-// DecodeMap unmarshals a JSON object body into map[string]any.
-func DecodeMap(t *testing.T, data []byte) map[string]any {
-	t.Helper()
-	var m map[string]any
-	DecodeJSON(t, data, &m)
-	return m
-}
-
-// RequireStatus asserts that resp.StatusCode equals want, printing body on mismatch.
-func RequireStatus(t *testing.T, resp *http.Response, body []byte, want int) {
-	t.Helper()
-	if resp.StatusCode != want {
-		t.Fatalf("HTTP status: want %d, got %d\nbody=%s", want, resp.StatusCode, string(body))
-	}
-}
-
-// UploadTestPhoto presigns an upload via POST /api/images/upload (recording the
-// image_upload_intents row in Postgres) and returns the minted imageUuid.
-func (h *Harness) UploadTestPhoto(t *testing.T, cookie string) string {
-	t.Helper()
-	resp, raw := h.DoWithCookie(t, http.MethodPost, "/api/images/upload", cookie, map[string]any{"size": 1024}, nil)
-	RequireStatus(t, resp, raw, http.StatusOK)
-	var out dto.ImageUploadResponse
-	DecodeJSON(t, raw, &out)
-	if out.ImageUUID == "" {
-		t.Fatal("UploadTestPhoto: empty imageUuid")
-	}
-	return out.ImageUUID
-}
-
-// --- internal helpers ---
 
 func (h *Harness) initDB() error {
 	var lastErr error
@@ -426,6 +233,12 @@ func (h *Harness) startServer(
 		cacheStr = "true"
 	}
 
+	runMigrations := "false"
+	var regclass sql.NullString
+	if err := h.DB.QueryRow(`SELECT to_regclass('public.cafes')`).Scan(&regclass); err == nil && !regclass.Valid {
+		runMigrations = "true"
+	}
+
 	cmd := exec.Command(binPath)
 	cmd.Dir = apiServiceDir
 	cmd.Env = append(os.Environ(),
@@ -434,13 +247,17 @@ func (h *Harness) startServer(
 		"SERVER_PORT="+fmt.Sprintf(":%d", h.ServerPort),
 		"SITE_URL="+h.BaseURL,
 		"DATABASE_URL="+h.PostgresDSN,
-		"RUN_MIGRATIONS_ON_BOOT=false",
+		"RUN_MIGRATIONS_ON_BOOT="+runMigrations,
 		"POI_SERVICE_URL="+h.POIStub.URL(),
 		"POI_SERVICE_TOKEN="+DefaultStubToken,
 		"IMAGE_SERVICE_URL="+h.ImageStub.URL(),
 		"IMAGE_SERVICE_TOKEN="+DefaultStubToken,
 		"TURNSTILE_SECRET_KEY="+turnstileSecret,
 		"TURNSTILE_SITEVERIFY_URL="+h.TurnstileStub.URL(),
+		"APPLE_MAPKIT_TEAM_ID="+opt.MapKitTeamID,
+		"APPLE_MAPKIT_KEY_ID="+opt.MapKitKeyID,
+		"APPLE_MAPKIT_PRIVATE_KEY="+opt.MapKitPrivateKey,
+		"APPLE_MAPKIT_ORIGIN="+opt.MapKitOrigin,
 		"APP_CONFIG_PATH="+appConfigPath,
 		"RATE_LIMITS_CONFIG_PATH="+rateLimitsPath,
 		"BETA_MODE="+betaMode,
@@ -519,7 +336,12 @@ func ensureServerBinary() (string, error) {
 			return
 		}
 		tmpBin := filepath.Join(os.TempDir(), fmt.Sprintf("coffeemode_itest_%d", time.Now().UnixNano()))
-		cmd := exec.Command("go", "build", "-o", tmpBin, ".")
+		args := []string{"build"}
+		if os.Getenv("GOCOVERDIR") != "" {
+			args = append(args, "-cover")
+		}
+		args = append(args, "-o", tmpBin, ".")
+		cmd := exec.Command("go", args...)
 		cmd.Dir = apiDir
 		var out bytes.Buffer
 		cmd.Stdout = &out

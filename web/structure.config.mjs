@@ -95,25 +95,17 @@ export const STRUCTURE_RULES = Object.freeze({
 /** Layer boundary rules enforced by `@typescript-eslint/no-restricted-imports`. */
 export const LAYER_BOUNDARIES = Object.freeze([
   Object.freeze({
-    id: "api-no-driver",
-    files: Object.freeze(["app/api/**/*.{ts,tsx}"]),
+    id: "web-runtime-no-pg",
+    files: Object.freeze([
+      "app/**/*.{ts,tsx}",
+      "components/**/*.{ts,tsx}",
+      "lib/**/*.{ts,mts}",
+      "proxy.ts",
+      "instrumentation.ts",
+    ]),
     group: Object.freeze(["pg", "pg-*", "postgres", "postgres-*"]),
     message:
-      "Route handlers must not talk to the database driver (layer boundary: app/api -> lib/db). Call a `lib/db/*` helper instead.",
-  }),
-  Object.freeze({
-    id: "ui-no-persistence",
-    files: Object.freeze(["components/**/*.{ts,tsx}"]),
-    group: Object.freeze(["@/lib/db/**", "**/lib/db/**"]),
-    message:
-      "Client components must not import the persistence layer at runtime (layer boundary: components -/-> lib/db). Type-only imports stay allowed; move shared DTOs out of lib/db when you need more.",
-  }),
-  Object.freeze({
-    id: "persistence-no-ui",
-    files: Object.freeze(["lib/db/**/*.{ts,mts}"]),
-    group: Object.freeze(["@/components/**", "**/components/**"]),
-    message:
-      "The persistence layer must not import UI (layer boundary: lib/db -/-> components).",
+      "The Next.js web runtime must not import a Postgres driver (layer boundary: web -> api-service). Call `lib/api-client.ts` instead.",
   }),
 ]);
 

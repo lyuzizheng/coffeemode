@@ -184,6 +184,8 @@ func (c *Config) IsProduction() bool {
 // LoadConfig reads config.yml (if present) and environment variables into AppConfig.
 func LoadConfig() {
 	v := viper.New()
+	v.SetDefault("cache_enabled", true)
+	v.SetDefault("CACHE_ENABLED", true)
 	v.SetConfigFile("config.yml")
 	_ = v.ReadInConfig() //nolint:errcheck // missing config.yml is expected in container deployments
 	v.AutomaticEnv()

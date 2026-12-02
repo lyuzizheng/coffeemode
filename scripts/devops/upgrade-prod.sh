@@ -267,34 +267,30 @@ fi
 # ------------------------------------------------------------------------------
 stage "Step 3/6: Pre-Flight Zero-Downtime Migration Checks"
 
-MIGRATIONS_DIR="${REPO_ROOT}/web/db/migrations"
+MIGRATIONS_DIR="${REPO_ROOT}/api-service/db/migrations"
 # PROD-scoped session connection only (BRAWUKA-241 P0): --db-url override >
 # PROD_DIRECT_URL > .env.prod DIRECT_URL, direct-only through the shared helper
 # (BRAWUKA-747) — a pooled URL never applies to migrations. Unscoped DIRECT_URL
 # is never read, so a staging URL in the shell cannot retarget prod migrations.
 
 if [[ -d "$MIGRATIONS_DIR" ]]; then
-  # BRAWUKA-337 drift signal: report the repo-vs-ledger gap by name before
-  # the zero-downtime scan, so the log shows drift instead of silently
-  # scanning every file as "pending". Non-blocking (warn): Step 4 below
-  # converges the ledger via migrate.mjs.
-  if [ "$DRY_RUN" = false ] && PROBE_DRIFT_URL="$(db_url_resolve prod "$DB_URL_OVERRIDE" direct 2>/dev/null)"; then
-    if ! (cd "${REPO_ROOT}/web" && DATABASE_URL="$PROBE_DRIFT_URL" node scripts/check-migration-drift.mjs); then
-      warn "Prod ledger trails the repo — Step 4 will converge it via migrate.mjs (staging must already be green)."
-    fi
-  fi
   log "Checking pending migrations for zero-downtime rule compliance..."
-  # Best-effort applied-migration lookup over the PROD session connection;
-  # failures degrade to scanning all files rather than aborting the pipeline.
-  APPLIED_MIGRATIONS=""
+  # Best-effort applied-migration version lookup over the PROD session connection;
+  # failures degrade to scanning all files (APPLIED_VERSION=0) rather than aborting.
+  APPLIED_VERSION=0
   PROBE_URL=""
   if [ "$DRY_RUN" = false ] && PROBE_URL="$(db_url_resolve prod "$DB_URL_OVERRIDE" direct 2>/dev/null)" && command -v psql >/dev/null 2>&1; then
-    APPLIED_MIGRATIONS="$(psql "$PROBE_URL" -t -c "SELECT name FROM schema_migrations;" 2>/dev/null || echo "")"
+    RAW_VERSION="$(psql "$PROBE_URL" -t -A -c "SELECT COALESCE(MAX(version), 0) FROM schema_migrations;" 2>/dev/null | tr -d '[:space:]' || echo "0")"
+    if [[ "$RAW_VERSION" =~ ^[0-9]+$ ]]; then
+      APPLIED_VERSION="$((10#$RAW_VERSION))"
+    fi
   fi
 
-  for sql_file in "${MIGRATIONS_DIR}"/*.sql; do
+  for sql_file in "${MIGRATIONS_DIR}"/*.up.sql; do
+    [[ -f "$sql_file" ]] || continue
     MIG_NAME="$(basename "$sql_file")"
-    if echo "$APPLIED_MIGRATIONS" | grep -qF "$MIG_NAME"; then
+    MIG_PREFIX="${MIG_NAME%%_*}"
+    if [[ "$MIG_PREFIX" =~ ^[0-9]+$ ]] && (( 10#$MIG_PREFIX <= APPLIED_VERSION )); then
       continue # Skip historical already-applied migrations
     fi
     if grep -iqE "CREATE[[:space:]]+INDEX" "$sql_file" 2>/dev/null && ! grep -iqE "CONCURRENTLY" "$sql_file" 2>/dev/null; then
@@ -316,13 +312,19 @@ if [ "$DRY_RUN" = false ]; then
     exit 1
   fi
   log "Applying migrations over PROD session connection (DIRECT_URL)..."
-  if [[ -f "${REPO_ROOT}/web/scripts/migrate.mjs" ]]; then
+  if [[ ! -d "${MIGRATIONS_DIR}" ]]; then
+    error "CRITICAL: Unable to execute database migrations! Directory '${MIGRATIONS_DIR}' is required."
+    exit 1
+  fi
+  if command -v migrate >/dev/null 2>&1; then
+    migrate -path "${MIGRATIONS_DIR}" -database "$MIGRATION_URL" up
+  elif [[ -d "${REPO_ROOT}/api-service" ]] && command -v go >/dev/null 2>&1; then
     (
-      cd "${REPO_ROOT}/web"
-      DATABASE_URL="$MIGRATION_URL" node scripts/migrate.mjs
+      cd "${REPO_ROOT}/api-service"
+      DATABASE_URL="$MIGRATION_URL" go run ./cmd/migrate
     )
   else
-    error "CRITICAL: Unable to execute database migrations! Repository checkout at '${REPO_ROOT}/web/scripts/migrate.mjs' is required."
+    error "CRITICAL: Unable to execute database migrations! Install golang-migrate ('migrate') or Go toolchain with api-service checkout."
     exit 1
   fi
   ok "Database schema migrations applied to Production."

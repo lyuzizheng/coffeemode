@@ -118,8 +118,8 @@ Local Dev (Docker / MinIO) ──> PR CI Gates (ci.yml) ──> Merge to main
   ┌───────────────────────────────┐                                                 ┌───────────────────────────────┐
   │ 1. Pre-flight migration check │                                                 │ 1. Staging verification gate  │
   │ 2. backup.sh staging          │                                                 │ 2. backup.sh prod (snapshot)  │
-  │ 3. npm run db:migrate         │                                                 │ 3. Zero-downtime DDL check    │
-  │ 4. Dokploy rolling update     │                                                 │ 4. npm run db:migrate         │
+  │ 3. api-service/cmd/migrate    │                                                 │ 3. Zero-downtime DDL check    │
+  │ 4. Dokploy rolling update     │                                                 │ 4. api-service/cmd/migrate    │
   │ 5. Wait for convergence       │                                                 │ 5. Dokploy rolling swap       │
   │ 6. smoke-test.sh staging      │                                                 │ 6. Wait for convergence       │
   └───────────────────────────────┘                                                 │ 7. smoke-test.sh prod         │
@@ -149,8 +149,8 @@ Local Dev (Docker / MinIO) ──> PR CI Gates (ci.yml) ──> Merge to main
 ### Phase 2: Pull Request & Automated CI Gates
 Every pull request triggers GitHub Actions CI (`.github/workflows/ci.yml`) enforcing canonical gates per Spec 0003:
 1. `docs-gate`: Validates documentation consistency, implementation slices, and test coverage matrix.
-2. `application-static` + `application-e2e` (parallel): typecheck, ESLint, i18n key parity, structure guard, route guard (`check:guards`, apiRoute/origin allowlists), standalone build, bundle budget audit; Playwright E2E smoke + Lighthouse CI budgets. Unit tests retired (BRAWUKA-682).
-3. `integration-gate`: Tests real PostGIS migrations, spatial queries, concurrent checkins, and MinIO/R2 image round-trip.
+2. `application-static` + `application-e2e` (parallel): typecheck, ESLint, i18n key parity, structure guard, route guard (apiRoute/origin allowlists), standalone build, bundle budget audit; Playwright E2E smoke + Lighthouse CI budgets. Unit tests retired (BRAWUKA-682).
+3. `api-service-gate` (`make -C api-service ci` + `make -C api-service itest` against PostGIS) + `integration-gate` (`npm run test:devops`): validates Go API lint/tests, real PostGIS migrations, spatial queries, concurrent checkins, and DevOps/MinIO round-trips.
 
 ### Phase 3: Staging Continuous Deployment
 - **Trigger**: Automated on every push/merge to `main` following green CI checks.
@@ -158,7 +158,7 @@ Every pull request triggers GitHub Actions CI (`.github/workflows/ci.yml`) enfor
 - **Workflow**:
   1. Validates pending migrations for safety.
   2. Creates staging pre-migration database backup.
-  3. Executes database migrations over `DIRECT_URL` (staging service, internal `:5432`).
+  3. Executes database migrations via `api-service/cmd/migrate` (`go run ./cmd/migrate` / `migrate -path api-service/db/migrations -database "$DATABASE_URL" up`) over `DIRECT_URL` (staging service, internal `:5432`).
   4. Triggers Dokploy staging deploy webhook (or Docker compose rolling rebuild) and waits for release convergence on `/api/health`.
   5. Applies the standalone auth boundary (BRAWUKA-1091): `AUTH_IMAGE` or
      `--auth-image` carries a `<repo>@sha256:<digest>` reference; a differing

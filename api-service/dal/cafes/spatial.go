@@ -96,7 +96,7 @@ func (r *repo) ListCafesNearby(ctx context.Context, params NearbyCafesParams) ([
 	}
 	sqlText := listNearbyPublicSQL
 	args := []any{params.Lat, params.Lng, params.RadiusKm, params.Limit}
-	if vid, hasViewer := parsePgUUIDOptional(params.ViewerID); hasViewer {
+	if vid, hasViewer := dbutil.ParsePgUUIDOptional(params.ViewerID); hasViewer {
 		sqlText = listNearbyViewerSQL
 		args = append(args, vid)
 	}
@@ -125,18 +125,18 @@ func (r *repo) ListCafesNearby(ctx context.Context, params NearbyCafesParams) ([
 			return nil, dbutil.Wrap(ctx, "cafes.ListCafesNearby.scan", scanErr)
 		}
 		out = append(out, NearbyCafeRow{
-			ID:           pgUUIDToString(id),
+			ID:           dbutil.UUIDString(id),
 			Name:         name,
 			Lat:          lat,
 			Lng:          lng,
-			Address:      pgTextToPtr(address),
-			City:         pgTextToPtr(city),
-			TZ:           pgTextToPtr(tz),
+			Address:      dbutil.TextPtr(address),
+			City:         dbutil.TextPtr(city),
+			TZ:           dbutil.TextPtr(tz),
 			OpeningHours: openingHours,
-			PriceRange:   pgInt2ToPtr(priceRange),
+			PriceRange:   dbutil.Int2Ptr(priceRange),
 			WorkStats:    workStats,
-			Cover:        pgTextToPtr(cover),
-			CreatedBy:    pgUUIDToPtr(createdBy),
+			Cover:        dbutil.TextPtr(cover),
+			CreatedBy:    dbutil.UUIDPtr(createdBy),
 			Visibility:   visibility,
 			DistanceM:    distanceM,
 		})
@@ -151,7 +151,7 @@ func (r *repo) GetCafe(ctx context.Context, id string) (*CafeDetailRow, bool, er
 	if r.db == nil {
 		return nil, false, dbutil.Wrap(ctx, "cafes.GetCafe", ErrPoolNotConfigured)
 	}
-	cid, ok := parsePgUUIDOptional(id)
+	cid, ok := dbutil.ParsePgUUIDOptional(id)
 	if !ok {
 		return nil, false, nil
 	}
@@ -180,29 +180,29 @@ func (r *repo) GetCafe(ctx context.Context, id string) (*CafeDetailRow, bool, er
 		return nil, found, wrapErr
 	}
 	return &CafeDetailRow{
-		ID:                pgUUIDToString(rowID),
+		ID:                dbutil.UUIDString(rowID),
 		Name:              name,
 		Lat:               lat,
 		Lng:               lng,
-		Address:           pgTextToPtr(address),
-		City:              pgTextToPtr(city),
-		Description:       pgTextToPtr(desc),
+		Address:           dbutil.TextPtr(address),
+		City:              dbutil.TextPtr(city),
+		Description:       dbutil.TextPtr(desc),
 		Gallery:           gallery,
 		OpeningHours:      openingHours,
-		TZ:                pgTextToPtr(tz),
-		Cover:             pgTextToPtr(cover),
-		PriceRange:        pgInt2ToPtr(priceRange),
-		GooglePlaceID:     pgTextToPtr(googlePlaceID),
-		ApplePOIID:        pgTextToPtr(applePOIID),
+		TZ:                dbutil.TextPtr(tz),
+		Cover:             dbutil.TextPtr(cover),
+		PriceRange:        dbutil.Int2Ptr(priceRange),
+		GooglePlaceID:     dbutil.TextPtr(googlePlaceID),
+		ApplePOIID:        dbutil.TextPtr(applePOIID),
 		WorkStats:         workStats,
 		Source:            source,
-		CreatedBy:         pgUUIDToPtr(createdBy),
+		CreatedBy:         dbutil.UUIDPtr(createdBy),
 		Visibility:        visibility,
 		CreatedAt:         createdAt.Time.UTC(),
 		UpdatedAt:         updatedAt.Time.UTC(),
-		AuthorHandle:      pgTextToPtr(authorHandle),
-		AuthorDisplayName: pgTextToPtr(authorDisplayName),
-		AuthorAvatarURL:   pgTextToPtr(authorAvatarURL),
+		AuthorHandle:      dbutil.TextPtr(authorHandle),
+		AuthorDisplayName: dbutil.TextPtr(authorDisplayName),
+		AuthorAvatarURL:   dbutil.TextPtr(authorAvatarURL),
 	}, true, nil
 }
 
@@ -210,14 +210,14 @@ func (r *repo) GetCafeLocation(ctx context.Context, id, viewerID string) (*CafeL
 	if r.db == nil {
 		return nil, false, dbutil.Wrap(ctx, "cafes.GetCafeLocation", ErrPoolNotConfigured)
 	}
-	cid, ok := parsePgUUIDOptional(id)
+	cid, ok := dbutil.ParsePgUUIDOptional(id)
 	if !ok {
 		return nil, false, nil
 	}
 
 	sqlText := getLocationPublicSQL
 	args := []any{cid}
-	if vid, hasViewer := parsePgUUIDOptional(viewerID); hasViewer {
+	if vid, hasViewer := dbutil.ParsePgUUIDOptional(viewerID); hasViewer {
 		sqlText = getLocationViewerSQL
 		args = append(args, vid)
 	}
@@ -235,7 +235,7 @@ func (r *repo) InsertCafe(ctx context.Context, params InsertCafeParams) (string,
 	if r.db == nil {
 		return "", dbutil.Wrap(ctx, "cafes.InsertCafe", ErrPoolNotConfigured)
 	}
-	uid, err := parsePgUUID(params.CreatedBy)
+	uid, err := parseRequiredUUID(params.CreatedBy)
 	if err != nil {
 		return "", dbutil.Wrap(ctx, "cafes.InsertCafe", ErrInvalidID)
 	}
@@ -253,29 +253,29 @@ func (r *repo) InsertCafe(ctx context.Context, params InsertCafeParams) (string,
 		params.Name,
 		params.Lat,
 		params.Lng,
-		toPgText(params.Address),
-		toPgText(params.City),
+		dbutil.TextFromPtr(params.Address),
+		dbutil.TextFromPtr(params.City),
 		params.TZ,
 		openingHours,
 		priceRange,
-		toPgText(params.GooglePlaceID),
-		toPgText(params.ApplePOIID),
+		dbutil.TextFromPtr(params.GooglePlaceID),
+		dbutil.TextFromPtr(params.ApplePOIID),
 		uid,
 	).Scan(&id)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if dbutil.IsUniqueViolation(err) {
 			return "", ErrUniqueViolation
 		}
 		return "", dbutil.Wrap(ctx, "cafes.InsertCafe", err)
 	}
-	return pgUUIDToString(id), nil
+	return dbutil.UUIDString(id), nil
 }
 
 func (r *repo) MergeCafeGallery(ctx context.Context, cafeID string, photosJSON []byte) error {
 	if r.db == nil {
 		return dbutil.Wrap(ctx, "cafes.MergeCafeGallery", ErrPoolNotConfigured)
 	}
-	cid, err := parsePgUUID(cafeID)
+	cid, err := parseRequiredUUID(cafeID)
 	if err != nil {
 		return dbutil.Wrap(ctx, "cafes.MergeCafeGallery", ErrInvalidID)
 	}

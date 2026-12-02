@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
+import { fetchProfileAndStats } from "@/lib/api-client";
 import { getCurrentUser } from "@/lib/auth/get-user";
 import { profileFromUser } from "@/lib/auth/profiles";
-import { getProfile, getUserStats } from "@/lib/db/profile";
 import { ProfileView } from "@/components/profile/profile-view";
 
 export const dynamic = "force-dynamic";
@@ -25,10 +26,11 @@ export default async function ProfilePage() {
   let stats = null;
 
   if (user) {
-    [profile, stats] = await Promise.all([
-      getProfile(user.id),
-      getUserStats(user.id),
-    ]);
+    const res = await fetchProfileAndStats({ requestHeaders: await headers() }).catch(() => null);
+    if (res?.ok && res.data) {
+      profile = res.data.profile;
+      stats = res.data.stats;
+    }
   }
 
   const accountInitial = user

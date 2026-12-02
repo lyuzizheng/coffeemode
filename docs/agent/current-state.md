@@ -27,13 +27,15 @@ The design-grill program is COMPLETE (2026-08-23): all seven map-independent UI 
   44px hit areas, and skeleton geometry, and codified the rules in spec 0002
   §Spacing and radius. Design artifacts in `docs/design/` were harmonized to
   shipped code (see `docs/design/README.md` §Harmonization notes).
-- Epic #827 / ADR-0012: Standalone Go API backend (`api-service/`, Cloudwego
-  Hertz + `bytedance/sonic` + `pgx/v5` + `sqlc`) implements the full product
-  `/api/*` surface with Spec 0011 error parity, real-PostGIS black-box
-  integration suite (`api-service/tests/integration/`, S0–S6), and opt-in
-  same-origin cutover via `API_SERVICE_URL` in `web/next.config.ts` (keeping
-  `/api/auth/*` on `auth-service/`). Legacy `web/app/api/*` handlers remain
-  intact until staging/production soak completes.
+- Epic #827 & #838 / ADR-0012 (COMPLETE): Standalone Go API backend (`api-service/`,
+  Cloudwego Hertz + `bytedance/sonic` + `pgx/v5` + `sqlc`) owns the full product
+  `/api/*` surface (including `GET /api/session`), all SQL migrations
+  (`api-service/db/migrations/` applied via `api-service/cmd/migrate`), Spec 0011
+  error parity, and the integration-first real-PostGIS test suite
+  (`api-service/tests/integration/`, `S0`–`S7` + `itest-cover` `GOCOVERDIR`).
+  `web/` is now a thin Next.js frontend (UI, SSR, `/api/auth/[...all]` passthrough
+  to `auth-service/`; zero runtime `pg` imports; legacy `web/app/api/*`,
+  `web/lib/db/*`, `web/db/migrations/`, and `web/tests/integration/` deleted).
 - BRAWUKA-1082 / ADR-0011: Supabase Auth is retired. Staging and production
   each run a standalone Better Auth container on the same origin under
   `/api/auth/*`; `auth_*` rows live in the environment Postgres with the same
@@ -53,80 +55,44 @@ The design-grill program is COMPLETE (2026-08-23): all seven map-independent UI 
 ## What exists
 
 ```text
-web/                     Next.js 16 + HeroUI v3 + Tailwind v4 + next-intl (the app)
+web/                     Thin Next.js 16 frontend (HeroUI v3 + Tailwind v4 + next-intl):
+                         UI, SSR, /api/auth/[...all] passthrough to auth-service, proxy to
+                         api-service via API_SERVICE_URL, zero runtime pg imports
 api-service/             Standalone Go API backend (Hertz + sonic + pgx/v5 + sqlc, ADR-0012):
-                         full product /api/* surface, pure-Go WebP processor, Spec 0011
-                         errors, and real-PostGIS black-box integration suite (S0–S6)
-web/db/migrations/       0001_init.sql — core schema (spec 0001);
-                         0002_checkins_and_indexes.sql, 0003_rate_limits.sql,
-                         0004_checkin_likes_trigger.sql, 0005_cafe_timezone.sql,
-                         0006_image_upload_intents.sql, 0007_checkins_spec_alignment.sql,
-                         0008_no_self_likes.sql, 0009_cafe_tombstones.sql,
-                         0010_drop_min_spend.sql (DG125), 0011_cafe_tombstone_lifecycle.sql,
-                         0012_drop_redundant_cafe_indexes.sql,
-                         0013_search_city_index.sql,
-                         0014_fk_indexes_and_partial_gist.sql,
-                         0015_drop_dead_cafe_columns.sql (#253),
-                         0016_seed_service_account.sql (DG125/#229),
-                         0017_cafe_visibility.sql (DG147/#229),
-                         0018_public_identity.sql (#139),
-                         0019_checkin_idempotency.sql (DG61),
-                         0020_navigation_prompt_queue.sql (#149),
-                         0021_helpful_ranking.sql (DG148),
-                         0022_profiles_onboarded.sql (DG122),
-                         0023_runtime_config.sql (BRAWUKA-284),
-                         0024_service_account_rename.sql (BRAWUKA-278),
-                         0025_drop_cafes_cover.sql (BRAWUKA-307),
-                         0026_drop_rate_limits.sql (BRAWUKA-378),
-                         0027_navigation_unresolved_dedupe.sql (BRAWUKA-391),
-                         0028_open_now_sql_function.sql (DG145-C/BRAWUKA-25),
-                         0029_open_now_24h_window.sql (BRAWUKA-571),
-                         0030_cafe_source.sql (BRAWUKA-620),
-                         0031_profile_city_backfill_audit.sql (BRAWUKA-695),
-                         0033_profile_current_city_name.sql (BRAWUKA-696)
-web/lib/auth/            auth-service client, session verification, profile upsert logic
-web/lib/db/              Postgres pool (server-side only), withTransaction, atomic like toggle,
-                         cafes domain lib (fused create + first check-in + stats, nearby list, getCafe),
-                         checkins/navigations libs, image upload intents (issue #33)
+                         full product /api/* surface (including GET /api/session), pure-Go
+                         WebP processor, Spec 0011 errors, cmd/migrate CLI, and real-PostGIS
+                         black-box integration suite (S0–S7 + GOCOVERDIR)
+api-service/db/migrations/ Single source of truth for schema migrations (0001–0035,
+                         embedded and applied via api-service/cmd/migrate / golang-migrate)
+auth-service/            Standalone Better Auth container (ADR-0011): Google OAuth,
+                         auth_* tables, cm_auth.session_token cookies
 web/lib/hours.ts         Open-now evaluation in the cafe's IANA timezone (isOpenAt)
-web/lib/stats/           Recency-weighted `work_stats` aggregation with `incrementalUpdateWorkStats`
-                         and `recomputeWorkStats`; concurrent writes serialize via `FOR UPDATE`
-web/shared/              Shared primitives: UUID, auth helpers, places types/constants, image constants/validation
+web/lib/stats/           Client/UI work_stats presentation helpers
+web/shared/              Shared primitives: UUID, auth helpers, places types/constants,
+                         image constants/validation, Spec 0011 error codes
 web/app/auth/            sign-in route (OAuth start, carries the auth service state cookie),
                          signOut server action, SignInButton/SignOutButton client components,
                          OAuth callback route
-web/lib/images/          image-service client + sharp processor + 10 MB upload size propagation,
-                         plus `provisionPhotos` photo provisioning with atomic DB writes
-web/app/api/images/      upload route handler with per-user rate limiting
+web/app/api/auth/        Thin /api/auth/[...all] passthrough to auth-service
 poi-service/             POI cache microservice (Workers + D1 + KV) — stored search,
                          live Google Autocomplete → Details search, resolve, and
                          external-result persistence; Google field masks, KV hot
                          cache, D1 store, haversine search
 image-service/           Image upload microservice (Cloudflare Worker + R2 presigned URLs,
                          10 MB cap, lifecycle guidance)
-web/lib/places/          Server-only POI service client (stored search, autocomplete,
-                         details, resolve, external persistence, get) + maps URL validator
-web/app/api/places/      search + autocomplete + details + resolve + external-result route handlers with rate limiting,
-                         10 km radius cap, and maps URL domain validation
-web/app/api/cafes/       POST (fused create + first check-in, 409 dedupe), GET nearby list
-                         (10 km cap), GET [id] detail, DELETE [id] (creator-only soft
-                         delete, 401/404/403), GET [id]/checkins public feed,
-                         GET [id]/recovery (gone-cafe 404 suggestions, DG111)
 web/app/cafes/[id]/      SSR public cafe shell + client-loaded feed (seo-sharing #150):
                          JSON-LD, canonical/hreflang, OG + dynamic fallback card,
                          gone-cafe 404; app/sitemap.ts + app/robots.txt/route.ts
                          (DG154: AI crawlers denied, Content-Signal)
 web/components/checkin/  Check-in drawer, sliders, photo uploader, and success feedback (PR #287)
-web/lib/rate-limit.ts    In-memory token-bucket rate limiter with a shared client identifier helper
 web/lib/observability/   Server-side observability: single-line JSON request/error logs
                          (server-log.ts), OTLP log shipping to Grafana Cloud Loki
                          (otlp-logs.ts, BRAWUKA-607), OpenTelemetry trace
-                         registration (otel.ts, BRAWUKA-606), business counters and
-                         the application pool gauge over OTLP (metrics.ts,
-                         BRAWUKA-609/BRAWUKA-976), and the shared SIGTERM/SIGINT
-                         flush that covers the log, metric, and trace providers
-                         (shutdown.ts)
-web/next.config.ts       Long immutable Cache-Control headers for static/PWA assets
+                         registration (otel.ts, BRAWUKA-606), business counters
+                         over OTLP (metrics.ts, BRAWUKA-609/BRAWUKA-976), and shared
+                         SIGTERM/SIGINT flush (shutdown.ts)
+web/next.config.ts       Same-origin /api/* rewrite to API_SERVICE_URL + long immutable
+                         Cache-Control headers for static/PWA assets
 web/app/sw.ts            Serwist runtime cache (CacheFirst for immutable assets, NetworkOnly for
                          dynamic pages and API routes)
 web/shared/places/types.ts  POI types shared with the worker
@@ -192,11 +158,11 @@ docs/agent/              current state, planned-slice manifest, owner actions
 ```text
 - AUTH_SERVICE_URL not set locally until `auth-service` is started (see `docs/agent/local-dev-stack.md`)
 - NEXT_PUBLIC_SITE_URL not set; NEXT_PUBLIC_ALLOWED_HOSTS not configured
-- DATABASE_URL for production not configured yet (#142; local dev uses `docker compose up -d --wait postgres` + `npm run db:migrate`)
+- DATABASE_URL for production not configured yet (#142; local dev uses `docker compose up -d --wait postgres` + `go -C api-service run ./cmd/migrate`)
 - Google OAuth client for the auth service is not yet configured in staging/production (BRAWUKA-1084)
-- The session verifier reads the shared `auth_session` row before any Postgres write; the proxy refreshes it at most once per day
-- Postgres pool tuned with configurable `max`, idle/connection timeouts, error handling, and a graceful shutdown hook registered via Next.js `instrumentation.ts`
-- Rate limiting enforces in memory on the single app container (BRAWUKA-378 deleted the Postgres backend outright — a future multi-instance deploy needs a new shared-store decision, see ADR-0006)
+- `api-service` verifies the shared `auth_session` row before any Postgres write and refreshes it at most once per day; `web/` calls `GET /api/session` on `api-service` (zero runtime `pg` imports in `web/`)
+- Postgres pool lives in `api-service/dal/postgres/` (`pgxpool.Pool` with configurable max connections, timeouts, and graceful shutdown)
+- Rate limiting enforces in memory in `api-service/middleware/` from `web/config/rate-limits.yaml` (BRAWUKA-378 deleted the Postgres backend outright — a future multi-instance deploy needs a new shared-store decision, see ADR-0006)
 - `next build` warns about custom Cache-Control for `/_next/static/:path*` — intentional for production hashed chunks
 - `/cafes/[id]` shell carries `s-maxage` (DG105); the bypass side is executable since BRAWUKA-184, not a comment: `seo.shellCache` in `web/config/app.yaml` owns TTLs + bypass values, `web/lib/cache-policy.ts` owns the predicates + edge-rule derivation, `web/proxy.ts` stamps `private, no-store` on session-refresh (Set-Cookie) responses, and `deploy/dokploy/cache-rules.json` (generated by `web/scripts/generate-cache-rules.mjs`, drift-pinned by `npm run check:cache-rules` in `application-static`) owns the policy contract and `deploy/dokploy/cloudflare-cache-rules.json` (same generator) the deployable ruleset — the Cloudflare edge caches `/cafes/*` only for requests that cannot resolve to a non-default locale: bypass on `locale=` cookie, `zh` Accept-Language (the cookie overrides Accept-Language in `i18n/request.ts`, BRAWUKA-821), `cm_auth.` / `cm_viewer` request cookies, Set-Cookie responses, the staging host, and non-200 statuses; custom cache keys are unavailable on the zone plan, so locale safety is a bypass contract, not a Vary. Live state: the pre-fix rule keyed on the URL alone (staging cached despite spec 0005 §3) — BRAWUKA-834's live mitigation is request phase `http_request_cache_settings` v11 and response phase `http_response_cache_settings` v2 (read back 2026-10-05); their rule arrays — descriptions, expressions, actions and action parameters — match the generated payload, which is the compared identity, not a full phase-body byte comparison. `scripts/devops/apply-cache-rules.sh` applies the payload and `scripts/devops/check-cache-policy.mjs` proves contract↔payload on every apply. `sitemap.xml` is cached with the same `s-maxage` (DG105/DG107).
 - `maps_share_url` host validation, 10 km nearby-search cap, and 10 MB image-upload cap are active

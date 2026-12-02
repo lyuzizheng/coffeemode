@@ -77,7 +77,7 @@ func decodeFeedCursorV2(m map[string]any, mode dto.CheckInFeedMode) (*dalcheckin
 	runID, okRun := m["run"].(string)
 	score, okScore := m["score"].(float64)
 	visitedAt, id, okBase := parseCursorBase(m)
-	if !okRun || !validation.IsValidUUID(runID) || !okScore || !isFinite(score) || score < 0 || !okBase {
+	if !okRun || !validation.IsValidUUID(runID) || !okScore || !validation.IsFinite(score) || score < 0 || !okBase {
 		return nil, errs.NewValidationError(invalidFeedCursorMsg)
 	}
 	return &dalcheckins.FeedCursor{
@@ -97,7 +97,7 @@ func decodeFeedCursorV1(m map[string]any, mode dto.CheckInFeedMode) (*dalcheckin
 	var likesPtr *int
 	if mode == dto.CheckInFeedModeHelpful {
 		likesFloat, okLikes := m["likes"].(float64)
-		if !okLikes || !isFinite(likesFloat) || math.Trunc(likesFloat) != likesFloat || likesFloat < 0 {
+		if !okLikes || !validation.IsFinite(likesFloat) || math.Trunc(likesFloat) != likesFloat || likesFloat < 0 {
 			return nil, errs.NewValidationError(invalidFeedCursorMsg)
 		}
 		v := int(likesFloat)
@@ -117,7 +117,7 @@ func parseCursorBase(m map[string]any) (time.Time, string, bool) {
 	if !okTS || !okID || !validation.IsValidUUID(id) {
 		return time.Time{}, "", false
 	}
-	parsedTS, err := parseStrictISO8601(visitedRaw)
+	parsedTS, err := validation.ParseStrictISO8601(visitedRaw)
 	if err != nil {
 		return time.Time{}, "", false
 	}

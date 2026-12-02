@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const DEPLOY = path.join(REPO_ROOT, "deploy/dokploy");
 const AUTH_SERVICE_SOURCE = path.join(REPO_ROOT, "auth-service/src/auth.mjs");
-const WEB_META_SOURCE = path.join(REPO_ROOT, "web/lib/db/cafes/meta.ts");
+const API_META_SOURCE = path.join(REPO_ROOT, "api-service/service/cafes/meta.go");
 const NON_DEFAULT_SERVICE_ACCOUNT_ID = "8b6f0c3d-2a4e-4f5b-9c7d-1e2f3a4b5c6d";
 const AUTH_IMAGE = `ghcr.io/example/coffeemode-auth@sha256:${"a".repeat(64)}`;
 const DATABASE_URL = "postgres://app:stub@db.invalid:5432/coffeemode?sslmode=disable";
@@ -38,15 +38,15 @@ const AUTH_KEYS = Object.keys(AUTH_VALUES) as Array<keyof typeof AUTH_VALUES>;
 function readDefaultServiceAccountId(file: string): string {
   const source = fs.readFileSync(file, "utf8");
   const match = source.match(
-    /const DEFAULT_SERVICE_ACCOUNT_ID = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";/i,
+    /(?:const DEFAULT_SERVICE_ACCOUNT_ID|DefaultServiceAccountID)\s*=\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/i,
   );
-  if (!match) throw new Error(`cannot read DEFAULT_SERVICE_ACCOUNT_ID from ${file}`);
+  if (!match) throw new Error(`cannot read DefaultServiceAccountID from ${file}`);
   return match[1];
 }
 
 const AUTH_SERVICE_DEFAULT_SERVICE_ACCOUNT_ID =
   readDefaultServiceAccountId(AUTH_SERVICE_SOURCE);
-const WEB_DEFAULT_SERVICE_ACCOUNT_ID = readDefaultServiceAccountId(WEB_META_SOURCE);
+const API_DEFAULT_SERVICE_ACCOUNT_ID = readDefaultServiceAccountId(API_META_SOURCE);
 
 const ENVIRONMENTS = [
   {
@@ -237,8 +237,8 @@ describe("auth-only Dokploy compose project", () => {
   it("keeps the SERVICE_ACCOUNT_ID default in sync with both source constants", () => {
     // BRAWUKA-1092 owns the whole-stack guard; this one covers the auth-only files.
     expect(
-      WEB_DEFAULT_SERVICE_ACCOUNT_ID,
-      "web/lib/db/cafes/meta.ts and auth-service/src/auth.mjs must agree",
+      API_DEFAULT_SERVICE_ACCOUNT_ID,
+      "api-service/service/cafes/meta.go and auth-service/src/auth.mjs must agree",
     ).toBe(AUTH_SERVICE_DEFAULT_SERVICE_ACCOUNT_ID);
     for (const environment of ENVIRONMENTS) {
       expect(composeText(environment)).toContain(

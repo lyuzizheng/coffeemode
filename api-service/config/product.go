@@ -286,7 +286,7 @@ func DefaultProductAppConfig() *ProductAppConfig {
 // DefaultRateLimitsConfig returns CoffeeMode's compiled-in rate limit buckets matching web/config/rate-limits.yaml.
 func DefaultRateLimitsConfig() RateLimitsConfig {
 	return RateLimitsConfig{
-		"cafes-read":          {{WindowMs: 60000, MaxRequests: 30}},
+		"cafes-read":          {{WindowMs: 60000, MaxRequests: 120}},
 		"cafes-write":         {{WindowMs: 60000, MaxRequests: 10}},
 		"images":              {{WindowMs: 60000, MaxRequests: 10}},
 		"places":              {{WindowMs: 60000, MaxRequests: 30}},

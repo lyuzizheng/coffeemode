@@ -46,7 +46,24 @@ func TestS1_AuthBetaOriginAndRateLimit(t *testing.T) {
 			t.Fatalf("SeedExpiredSession: %v", err)
 		}
 		expResp, expBody := h.DoWithCookie(t, http.MethodGet, "/api/profile", expired.CookieHeader, nil, nil)
-		RequireStatus(t, expResp, expBody, http.StatusUnauthorized)
+		RequireErrorEnvelope(t, expResp, expBody, http.StatusUnauthorized, "unauthorized")
+
+		// Spec 0011 canonical error envelopes across 400 / 404 / 422.
+		badUUIDResp, badUUIDBody := h.DoJSON(t, http.MethodGet, "/api/cafes/not-a-uuid", nil, nil)
+		RequireErrorEnvelope(t, badUUIDResp, badUUIDBody, http.StatusBadRequest, "invalid_request")
+
+		missingResp, missingBody := h.DoJSON(t, http.MethodGet, "/api/cafes/11111111-1111-4111-8111-111111111111", nil, nil)
+		RequireErrorEnvelope(t, missingResp, missingBody, http.StatusNotFound, "not_found")
+
+		badNameResp, badNameBody := h.DoWithCookie(
+			t,
+			http.MethodPatch,
+			"/api/profile",
+			user.CookieHeader,
+			map[string]any{"displayName": 12345},
+			nil,
+		)
+		RequireErrorEnvelope(t, badNameResp, badNameBody, http.StatusUnprocessableEntity, "invalid_display_name")
 
 		var remaining int
 		if err := h.DB.QueryRowContext(
@@ -86,11 +103,7 @@ func TestS1_AuthBetaOriginAndRateLimit(t *testing.T) {
 			map[string]any{"display_name": "Evil"},
 			map[string]string{"Origin": "https://evil.example.com"},
 		)
-		RequireStatus(t, resp, body, http.StatusForbidden)
-		errMap := DecodeMap(t, body)
-		if errMap["error"] != "forbidden_origin" {
-			t.Fatalf("expected error=forbidden_origin, got %v", errMap)
-		}
+		RequireErrorEnvelope(t, resp, body, http.StatusForbidden, "forbidden_origin")
 	})
 
 	t.Run("beta_gate_enforces_401_anon_and_403_with_expired_cookies", func(t *testing.T) {
@@ -146,6 +159,42 @@ func TestS1_AuthBetaOriginAndRateLimit(t *testing.T) {
 			nil,
 		)
 		RequireStatus(t, okResp, okBody, http.StatusOK)
+
+		// GET /api/session reports beta status directly (no BetaGateMiddleware):
+		// 1) Anonymous -> 200, user=null, beta_enabled=true, beta_allowed=false, beta_reason=unauthenticated.
+		sessAnonResp, sessAnonBody := h.DoJSON(t, http.MethodGet, "/api/session", nil, nil)
+		RequireStatus(t, sessAnonResp, sessAnonBody, http.StatusOK)
+		sessAnon := DecodeMap(t, sessAnonBody)
+		if sessAnon["user"] != nil || sessAnon["beta_enabled"] != true || sessAnon["beta_allowed"] != false || sessAnon["beta_reason"] != "unauthenticated" {
+			t.Fatalf("unexpected anonymous /api/session response: %v", sessAnon)
+		}
+
+		// 2) Denied user -> 200, beta_allowed=false, beta_reason=not_allowlisted + expired cookie.
+		sessDeniedResp, sessDeniedBody := h.DoWithCookie(t, http.MethodGet, "/api/session", deniedUser.CookieHeader, nil, nil)
+		RequireStatus(t, sessDeniedResp, sessDeniedBody, http.StatusOK)
+		sessDenied := DecodeMap(t, sessDeniedBody)
+		if sessDenied["beta_allowed"] != false || sessDenied["beta_reason"] != "not_allowlisted" {
+			t.Fatalf("unexpected denied /api/session response: %v", sessDenied)
+		}
+		if !strings.Contains(strings.Join(sessDeniedResp.Header.Values("Set-Cookie"), "\n"), "Max-Age=0") {
+			t.Fatalf("expected expired Set-Cookie on /api/session not_allowlisted")
+		}
+
+		// 3) Allowlisted user -> 200, beta_allowed=true, beta_reason=allowlisted.
+		sessOKResp, sessOKBody := h.DoWithCookie(t, http.MethodGet, "/api/session", allowedUser.CookieHeader, nil, nil)
+		RequireStatus(t, sessOKResp, sessOKBody, http.StatusOK)
+		sessOK := DecodeMap(t, sessOKBody)
+		if sessOK["beta_allowed"] != true || sessOK["beta_reason"] != "allowlisted" {
+			t.Fatalf("unexpected allowlisted /api/session response: %v", sessOK)
+		}
+
+		// GET /api/config includes mapkit_configured boolean.
+		cfgResp, cfgBody := h.DoJSON(t, http.MethodGet, "/api/config", nil, nil)
+		RequireStatus(t, cfgResp, cfgBody, http.StatusOK)
+		cfgMap := DecodeMap(t, cfgBody)
+		if _, ok := cfgMap["mapkit_configured"].(bool); !ok {
+			t.Fatalf("expected boolean mapkit_configured on /api/config, got %v", cfgMap)
+		}
 	})
 
 	t.Run("rate_limit_429_and_retry_after", func(t *testing.T) {
@@ -212,13 +261,9 @@ health:
 		}
 
 		resp, body := h.DoJSON(t, http.MethodGet, "/api/heartbeat", nil, ipHdr)
-		RequireStatus(t, resp, body, http.StatusTooManyRequests)
+		RequireErrorEnvelope(t, resp, body, http.StatusTooManyRequests, "rate_limited")
 		if ra := resp.Header.Get("Retry-After"); ra == "" {
 			t.Fatalf("expected Retry-After header on 429 response")
-		}
-		errMap := DecodeMap(t, body)
-		if errMap["error"] != "rate_limited" {
-			t.Fatalf("expected error=rate_limited, got %v", errMap)
 		}
 	})
 }

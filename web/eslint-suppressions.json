@@ -94,39 +94,8 @@
       "count": 1
     }
   },
-  "lib/db/cafes/create.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "lib/db/checkins/create.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "lib/db/identity.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    },
-    "sonarjs/cognitive-complexity": {
-      "count": 1
-    }
-  },
-  "lib/db/search.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "lib/discovery/use-discovery-controller.ts": {
     "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "lib/search/search-service.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    },
-    "sonarjs/cognitive-complexity": {
       "count": 1
     }
   },
@@ -138,19 +107,6 @@
   "lib/stats/work-stats.ts": {
     "sonarjs/cognitive-complexity": {
       "count": 1
-    }
-  },
-  "lib/validation/cafe.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    },
-    "sonarjs/cognitive-complexity": {
-      "count": 1
-    }
-  },
-  "lib/validation/checkin.ts": {
-    "sonarjs/cognitive-complexity": {
-      "count": 2
     }
   },
   "next.config.ts": {

@@ -151,6 +151,8 @@ All API error responses use CoffeeMode's flat JSON envelope (matching `web/share
 
 ## Testing Layers
 
-1. **Unit tests (`*_test.go`)**: fast, isolated tests with mock repositories/clients. Run via `make -C api-service test` or `make -C api-service test-cover` (`-race -cover`).
-2. **Integration tests (`tests/integration/`, `//go:build integration`)**: black-box end-to-end tests that compile the real `api-service` binary, run it against real Docker PostGIS with all 35 migrations, and stub only external upstreams (`poi-service`, `image-service`, Turnstile). Run via `make -C api-service itest`. See [tests/integration/README.md](../tests/integration/README.md).
+1. **Integration-first real-PostGIS suite (`tests/integration/`, `//go:build integration`, `S0`–`S7`)**: primary verification layer. Black-box end-to-end tests that compile the real `api-service` binary, run it against real Docker PostGIS with all 35 migrations (applied via `cmd/migrate`), and stub only external upstreams (`poi-service`, `image-service`, Turnstile). Run via `make -C api-service itest` or `make -C api-service itest-cover` (`GOCOVERDIR` binary coverage). See [tests/integration/README.md](../tests/integration/README.md).
+2. **Unit tests (`*_test.go`)**: fast, isolated tests for pure logic (`util/`, `config/`, `common/`, middleware helpers). Run via `make -C api-service test` or `make -C api-service test-cover` (`-race -cover`).
 3. **Static & convention gates**: `make -C api-service ci-quality` runs `fmt-check`, `golangci-lint`, `scripts/lint-comprehensive.sh`, and `go build ./...`.
+4. **Migrations CLI (`cmd/migrate`)**: standalone CLI (`go -C api-service run ./cmd/migrate`) applying embedded `db/migrations/*.up.sql` via `golang-migrate` (`schema_migrations` ledger).
+5. **Session probe (`GET /api/session`)**: lightweight session/beta status endpoint used by thin `web/` SSR and middleware.

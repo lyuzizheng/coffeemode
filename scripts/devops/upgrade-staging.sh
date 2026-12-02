@@ -233,14 +233,14 @@ log "Date (UTC):         $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 # ------------------------------------------------------------------------------
 stage "Step 1/5: Pre-Flight Migration Safety Checks"
 
-MIGRATIONS_DIR="${REPO_ROOT}/web/db/migrations"
+MIGRATIONS_DIR="${REPO_ROOT}/api-service/db/migrations"
 if [[ -d "$MIGRATIONS_DIR" ]]; then
   log "Scanning migration files in ${MIGRATIONS_DIR}..."
-  MIGRATION_COUNT="$(find "$MIGRATIONS_DIR" -name "*.sql" | wc -l | tr -d ' ')"
+  MIGRATION_COUNT="$(find "$MIGRATIONS_DIR" -name "*.up.sql" | wc -l | tr -d ' ')"
   log "Found ${MIGRATION_COUNT} migration file(s)."
 
   # Enforce zero-downtime safety: verify no raw DROP TABLE / DROP COLUMN without safety annotations
-  for sql_file in "${MIGRATIONS_DIR}"/*.sql; do
+  for sql_file in "${MIGRATIONS_DIR}"/*.up.sql; do
     if grep -iqE "DROP[[:space:]]+(TABLE|COLUMN)" "$sql_file" 2>/dev/null; then
       warn "Destructive DDL detected in $(basename "$sql_file"): please verify this change adheres to Spec 0005 deprecation cycles."
     fi
@@ -284,13 +284,19 @@ if [ "$SKIP_MIGRATIONS" = false ]; then
       exit 1
     fi
     log "Applying migrations over STAGING session connection (DIRECT_URL)..."
-    if [[ -f "${REPO_ROOT}/web/scripts/migrate.mjs" ]]; then
+    if [[ ! -d "${MIGRATIONS_DIR}" ]]; then
+      error "CRITICAL: Unable to run database migrations! Directory '${MIGRATIONS_DIR}' is required."
+      exit 1
+    fi
+    if command -v migrate >/dev/null 2>&1; then
+      migrate -path "${MIGRATIONS_DIR}" -database "$MIGRATION_URL" up
+    elif [[ -d "${REPO_ROOT}/api-service" ]] && command -v go >/dev/null 2>&1; then
       (
-        cd "${REPO_ROOT}/web"
-        DATABASE_URL="$MIGRATION_URL" node scripts/migrate.mjs
+        cd "${REPO_ROOT}/api-service"
+        DATABASE_URL="$MIGRATION_URL" go run ./cmd/migrate
       )
     else
-      error "CRITICAL: Unable to run database migrations! Repository checkout at '${REPO_ROOT}/web/scripts/migrate.mjs' is required."
+      error "CRITICAL: Unable to run database migrations! Install golang-migrate ('migrate') or Go toolchain with api-service checkout."
       exit 1
     fi
     ok "Database schema migrations applied to Staging."

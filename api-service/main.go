@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app/server"
+	hertzconfig "github.com/cloudwego/hertz/pkg/common/config"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 
 	"coffeemode-api/common/cache"
@@ -57,7 +58,11 @@ func main() {
 	service.Init()
 
 	// 7. Create Hertz server with global middleware chain
-	h := server.Default(server.WithHostPorts(config.AppConfig.ServerPort))
+	srvOpts := []hertzconfig.Option{server.WithHostPorts(config.AppConfig.ServerPort)}
+	if config.AppConfig.Environment == "testing" {
+		srvOpts = append(srvOpts, server.WithExitWaitTime(200*time.Millisecond))
+	}
+	h := server.Default(srvOpts...)
 	h.Use(middleware.PanicRecovery())
 	h.Use(middleware.CORSConfig())
 	h.Use(middleware.LoggerMetadataMiddleware())

@@ -1,8 +1,9 @@
 import type { NextRequest, NextResponse } from "next/server";
 import { NextResponse as NextResponseClass } from "next/server";
-import type { SessionUser } from "@/lib/auth/get-user";
+import type { SessionStatusResponse } from "@/lib/api-client";
+import type { SessionUser } from "@/lib/auth/session-user";
 import { getRequestId } from "@/lib/observability/server-log";
-import { betaDecisionFor, recordBetaDenied } from "./access";
+import { betaDecisionFromSession, recordBetaDenied } from "./access";
 import { isBetaEnabled, isBetaPublicPath } from "./config";
 import { expireSessionCookies } from "./session-cookies";
 
@@ -16,11 +17,6 @@ import { expireSessionCookies } from "./session-cookies";
  *   survives — a redirect would replace it;
  * - no redirect loop can exist between `/` and `/beta`;
  * - one branch covers anonymous, unverifiable, and refused sessions.
- *
- * API routes are NOT here: `guard()` answers those with the JSON envelope.
- * Only page navigations are gated (`GET`/`HEAD`): a refused visitor never
- * receives a rendered page to post a server action from, and every action
- * verifies its own session again.
  */
 
 export interface BetaPageGateInput {
@@ -28,6 +24,8 @@ export interface BetaPageGateInput {
   scope: BetaGateScope;
   /** Verified session identity. `undefined` = verification did not run or failed. */
   verifiedUser: SessionUser | null | undefined;
+  /** Authoritative session + beta status from `GET /api/session`. */
+  sessionStatus?: SessionStatusResponse | null;
   /**
    * Response that already owns any refreshed session cookies. An anonymous
    * rewrite keeps them — dropping a rotated refresh token would make the next
@@ -72,16 +70,14 @@ export async function betaPageGate(
   if (input.scope === "none") return null;
 
   // No identity at all — anonymous visitor, or a session the proxy could not
-  // verify. Fail closed into the beta landing surface, which resolves the
-  // session itself and shows either the invitation CTA or the refusal. A
-  // public path (the `/beta` sign-out scope) has nothing to rewrite.
+  // verify. Fail closed into the beta landing surface.
   if (!input.verifiedUser) {
     return input.scope === "rewrite"
       ? betaRewrite(request, false, input.carry)
       : null;
   }
 
-  const decision = await betaDecisionFor(input.verifiedUser.email);
+  const decision = betaDecisionFromSession(input.sessionStatus, input.verifiedUser.email);
   if (decision.allowed) return null;
 
   recordBetaDenied({
@@ -108,12 +104,15 @@ function betaRewrite(
   target.pathname = "/beta";
   target.search = denied ? "?denied=1" : "";
   const response = NextResponseClass.rewrite(target);
-  // The surface is per-request (session state): never in a shared cache, and
-  // it carries any rotated session cookies forward (a refusal expires them
-  // afterwards in `betaPageGate`).
   response.headers.set("Cache-Control", "private, no-store");
-  for (const cookie of carry.cookies.getAll()) {
-    response.cookies.set(cookie);
+  if (typeof carry.headers.getSetCookie === "function") {
+    for (const raw of carry.headers.getSetCookie()) {
+      response.headers.append("set-cookie", raw);
+    }
+  } else {
+    for (const cookie of carry.cookies.getAll()) {
+      response.cookies.set(cookie);
+    }
   }
   return response;
 }

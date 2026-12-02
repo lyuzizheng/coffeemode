@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,6 +87,18 @@ func TestS3_CheckInsLikesAndFeed(t *testing.T) {
 		t.Fatalf("idempotency replay: want %s, got %s", ciCreated.CheckinID, ciReplay.CheckinID)
 	}
 
+	// Revisit window rejection: same user checks in again within revisitWindowHours with a DIFFERENT idempotency_key -> 409 duplicate_checkin.
+	revisitBody := map[string]any{
+		"cafe_id":         createdCafe.CafeID,
+		"scores":          map[string]any{"wifi": 90},
+		"idempotency_key": uuid.NewString(),
+	}
+	revResp, revRaw := h.DoWithCookie(t, http.MethodPost, "/api/checkins", liker.CookieHeader, revisitBody, nil)
+	revErr := RequireErrorEnvelope(t, revResp, revRaw, http.StatusConflict, "duplicate_checkin")
+	if details, ok := revErr["details"].(map[string]any); !ok || details["existing_checkin_id"] != ciCreated.CheckinID {
+		t.Fatalf("revisit 409: expected details.existing_checkin_id=%s, got %v", ciCreated.CheckinID, revErr)
+	}
+
 	// Verify incremental work_stats updated (now 2 check-ins).
 	detResp, detRaw := h.DoJSON(t, http.MethodGet, "/api/cafes/"+createdCafe.CafeID, nil, nil)
 	RequireStatus(t, detResp, detRaw, http.StatusOK)
@@ -109,6 +122,46 @@ func TestS3_CheckInsLikesAndFeed(t *testing.T) {
 	DecodeJSON(t, lastRaw, &lastOut)
 	if lastOut.Checkin == nil || lastOut.Checkin.ID != ciCreated.CheckinID {
 		t.Fatalf("GET /api/checkins/last: want %s, got %+v", ciCreated.CheckinID, lastOut.Checkin)
+	}
+
+	// GET /api/checkins/last edge cases: missing cafe_id (400), invalid cafe_id (400), no prior checkin ({checkin: null}).
+	missLastResp, missLastRaw := h.DoWithCookie(t, http.MethodGet, "/api/checkins/last", liker.CookieHeader, nil, nil)
+	RequireErrorEnvelope(t, missLastResp, missLastRaw, http.StatusBadRequest, "invalid_request")
+
+	badLastResp, badLastRaw := h.DoWithCookie(t, http.MethodGet, "/api/checkins/last?cafe_id=not-uuid", liker.CookieHeader, nil, nil)
+	RequireErrorEnvelope(t, badLastResp, badLastRaw, http.StatusBadRequest, "invalid_request")
+
+	newcomer, err := h.SeedUserSession(ctx, "newcomer@example.com", "Newcomer", true)
+	if err != nil {
+		t.Fatalf("SeedUserSession(newcomer): %v", err)
+	}
+	noneLastResp, noneLastRaw := h.DoWithCookie(t, http.MethodGet, "/api/checkins/last?cafe_id="+createdCafe.CafeID, newcomer.CookieHeader, nil, nil)
+	RequireStatus(t, noneLastResp, noneLastRaw, http.StatusOK)
+	var noneLastOut dto.LastCheckInResponse
+	DecodeJSON(t, noneLastRaw, &noneLastOut)
+	if noneLastOut.Checkin != nil {
+		t.Fatalf("GET /api/checkins/last (no prior): want nil checkin, got %+v", noneLastOut.Checkin)
+	}
+
+	// PATCH /api/checkins/:id validation edges: empty body, invalid score, invalid max_stay, note too long.
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{name: "empty_body", body: map[string]any{}},
+		{name: "invalid_score", body: map[string]any{"scores": map[string]any{"wifi": 101}}},
+		{name: "invalid_max_stay", body: map[string]any{"max_stay": "99h"}},
+		{name: "note_too_long", body: map[string]any{"note": strings.Repeat("x", 501)}},
+	} {
+		badPatchResp, badPatchRaw := h.DoWithCookie(
+			t,
+			http.MethodPatch,
+			"/api/checkins/"+ciCreated.CheckinID,
+			liker.CookieHeader,
+			tc.body,
+			nil,
+		)
+		RequireErrorEnvelope(t, badPatchResp, badPatchRaw, http.StatusBadRequest, "invalid_request")
 	}
 
 	// 3. PATCH /api/checkins/:id -> non-author forbidden/404, author succeeds + stats recompute.

@@ -11,6 +11,7 @@ import (
 
 	"coffeemode-api/common/logger"
 	dalauth "coffeemode-api/dal/auth"
+	"coffeemode-api/dto"
 	"coffeemode-api/util"
 	"coffeemode-api/util/async"
 )
@@ -41,6 +42,7 @@ type Service interface {
 	ResolveSession(ctx context.Context, rawCookieToken string) (*util.AuthContext, error)
 	IsBetaAllowed(ctx context.Context, email string) (bool, error)
 	DeleteSession(ctx context.Context, rawCookieToken string) error
+	InspectSession(ctx context.Context, authCtx *util.AuthContext, betaEnabled bool) (*dto.SessionResponse, error)
 }
 
 type service struct {
@@ -158,4 +160,70 @@ func (s *service) DeleteSession(ctx context.Context, rawCookieToken string) erro
 		return nil
 	}
 	return s.repo.DeleteSessionByToken(ctx, token)
+}
+
+func (s *service) InspectSession(
+	ctx context.Context,
+	authCtx *util.AuthContext,
+	betaEnabled bool,
+) (*dto.SessionResponse, error) {
+	if authCtx == nil || authCtx.UserID == "" {
+		if !betaEnabled {
+			return &dto.SessionResponse{
+				User:        nil,
+				BetaEnabled: false,
+				BetaAllowed: true,
+				BetaReason:  dto.BetaReasonOpen,
+			}, nil
+		}
+		return &dto.SessionResponse{
+			User:        nil,
+			BetaEnabled: true,
+			BetaAllowed: false,
+			BetaReason:  dto.BetaReasonUnauthenticated,
+		}, nil
+	}
+
+	user := &dto.SessionUser{
+		ID:    authCtx.UserID,
+		Email: optionalStringPtr(authCtx.Email),
+		Name:  optionalStringPtr(authCtx.Name),
+		Image: optionalStringPtr(authCtx.Image),
+	}
+
+	if !betaEnabled {
+		return &dto.SessionResponse{
+			User:        user,
+			BetaEnabled: false,
+			BetaAllowed: true,
+			BetaReason:  dto.BetaReasonOpen,
+		}, nil
+	}
+
+	allowed, err := s.IsBetaAllowed(ctx, authCtx.Email)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return &dto.SessionResponse{
+			User:        user,
+			BetaEnabled: true,
+			BetaAllowed: false,
+			BetaReason:  dto.BetaReasonNotAllowlisted,
+		}, nil
+	}
+	return &dto.SessionResponse{
+		User:        user,
+		BetaEnabled: true,
+		BetaAllowed: true,
+		BetaReason:  dto.BetaReasonAllowlisted,
+	}, nil
+}
+
+func optionalStringPtr(raw string) *string {
+	if raw == "" {
+		return nil
+	}
+	v := raw
+	return &v
 }

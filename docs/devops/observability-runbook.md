@@ -172,8 +172,7 @@ matcher 续期即可。
 | `idle` | 空闲可复用的连接数 |
 | `waiting` | 排队等待连接的请求数——不是新的已打开连接 |
 
-**语义边界**：这是 `coffeemode-web` 进程自己的 `node-postgres` 连接池，不是 PostgreSQL
-全服务器连接总数；数据库上还有 Supabase pooler、迁移、备份等其他客户端。
+**语义边界（历史说明，pre-ADR-0012）**：以下 `coffeemode-web` 进程的 `node-postgres` 连接池说明与本地测试记录属于 ADR-0012 之前的架构；在 Go API 迁移后，PostgreSQL 连接池已迁至 Go `api-service/dal/postgres/`（`pgxpool.Pool`）。历史 `node-postgres` 指标仅统计进程自己的连接池，不是 PostgreSQL 全服务器连接总数（数据库上还有 Supabase pooler、迁移、备份等其他客户端）。
 
 **无数据 ≠ 0**：进程尚未创建连接池（或未配置 OTLP endpoint）时没有数据点；连接池存在但
 没有连接时输出三个 0。看板上的 "no data" 不能读成 0 连接。
@@ -185,8 +184,7 @@ matcher 续期即可。
 - Legend `{{state}}`；单位 `short`；description 写明 waiting 是排队请求，不是额外连接。
 - 环境沿用看板变量 `$env`（`staging` / `production`）。
 
-**本地验证**：`web/tests/integration/db-pool-metrics.integration.test.ts` 用真实 Postgres
-证明 idle → 占用 → 排队 → idle 的计数，以及无数据与实测 0 的区别。
+**本地验证（历史记录，pre-ADR-0012）**：原 `web/tests/integration/db-pool-metrics.integration.test.ts`（已随 ADR-0012 Node DB 层退役）曾用真实 Postgres 证明 idle → 占用 → 排队 → idle 的计数，以及无数据与实测 0 的区别；现行 PostgreSQL 连接池生命周期位于 `api-service/dal/postgres/`（`pgxpool.Pool`）。
 
 **staging 证据（2026-10-26 06:44 UTC，`6a76485c` 部署后）**：`coffeemode_db_pool_connections`
 出现三条 series（`state=active|idle|waiting`，`deployment_environment_name="staging"`），

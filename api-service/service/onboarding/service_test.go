@@ -8,25 +8,26 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"coffeemode-api/common/errs"
-	dalprofile "coffeemode-api/dal/profile"
-	"coffeemode-api/dto"
 	serviceprofile "coffeemode-api/service/profile"
 )
 
 type stubProfileSvc struct {
 	serviceprofile.Service
 	called     bool
-	lastFields dalprofile.UpdateFields
+	lastUserID string
+	lastLat    float64
+	lastLng    float64
+	lastCityID *string
 	err        error
 }
 
-func (s *stubProfileSvc) UpdateRaw(_ context.Context, _ string, fields dalprofile.UpdateFields) (*dto.UserProfile, error) {
+func (s *stubProfileSvc) MarkOnboarded(_ context.Context, userID string, lat, lng float64, cityID *string) error {
 	s.called = true
-	s.lastFields = fields
-	if s.err != nil {
-		return nil, s.err
-	}
-	return &dto.UserProfile{ID: "11111111-1111-4111-8111-111111111111"}, nil
+	s.lastUserID = userID
+	s.lastLat = lat
+	s.lastLng = lng
+	s.lastCityID = cityID
+	return s.err
 }
 
 func TestLocate(t *testing.T) {
@@ -44,12 +45,11 @@ func TestLocate(t *testing.T) {
 		assert.Equal(t, "singapore", resp.City.ID)
 		assert.False(t, resp.City.Runtime)
 		assert.True(t, prof.called)
-		require.NotNil(t, prof.lastFields.Onboarded)
-		assert.True(t, *prof.lastFields.Onboarded)
-		require.NotNil(t, prof.lastFields.CurrentCity)
-		assert.Equal(t, "singapore", *prof.lastFields.CurrentCity)
-		assert.True(t, prof.lastFields.CurrentCityNameSet)
-		assert.Nil(t, prof.lastFields.CurrentCityName)
+		assert.Equal(t, uid, prof.lastUserID)
+		assert.InDelta(t, 1.3521, prof.lastLat, 1e-6)
+		assert.InDelta(t, 103.8198, prof.lastLng, 1e-6)
+		require.NotNil(t, prof.lastCityID)
+		assert.Equal(t, "singapore", *prof.lastCityID)
 	})
 
 	t.Run("runtime city out of coverage for anonymous caller skips DB", func(t *testing.T) {
@@ -74,7 +74,7 @@ func TestLocate(t *testing.T) {
 		assert.False(t, resp.InCoverage)
 		assert.Nil(t, resp.City)
 		assert.True(t, prof.called)
-		assert.Nil(t, prof.lastFields.CurrentCity)
+		assert.Nil(t, prof.lastCityID)
 	})
 
 	t.Run("invalid coordinates return 400 invalid_location", func(t *testing.T) {

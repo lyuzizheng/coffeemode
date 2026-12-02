@@ -2,8 +2,6 @@ package checkins
 
 import (
 	"fmt"
-	"math"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,13 +17,6 @@ const (
 	defaultPhotoCap           = 6
 	defaultRevisitWindowHours = 24
 	defaultFeedPageSize       = 20
-)
-
-var (
-	maxStayValues = []string{"unlimited", "3h", "2h", "1h", "peak", "unknown"}
-	iso8601TSRe   = regexp.MustCompile(
-		`^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$`,
-	)
 )
 
 // CreateCheckInInput holds validated fields for POST /api/checkins.
@@ -85,12 +76,12 @@ func ParseCreateCheckInBody(body any) (*CreateCheckInInput, error) {
 		return nil, err
 	}
 
-	photoIDs, err := parseOptionalPhotoIDs(raw["photo_ids"], "photo_ids")
+	photoIDs, err := validation.ParseOptionalPhotoIDs(raw["photo_ids"], "photo_ids", checkinPhotoCap())
 	if err != nil {
 		return nil, err
 	}
 
-	visitedAt, err := parseVisitedAt(raw["visited_at"], "visited_at")
+	visitedAt, err := validation.ParseVisitedAt(raw["visited_at"], "visited_at")
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +148,7 @@ func parseRequiredScores(val any) (dto.CheckInScores, error) {
 	if val == nil {
 		return dto.CheckInScores{}, errs.NewValidationError("scores with at least one dimension required (spec 0001)")
 	}
-	scores, count, err := parseScores(val, "scores")
+	scores, count, err := validation.ParseScores(val, "scores")
 	if err != nil {
 		return dto.CheckInScores{}, err
 	}
@@ -175,7 +166,7 @@ func parseUpdateScores(raw map[string]any, out *UpdateCheckInInput) error {
 	if val == nil {
 		return errs.NewValidationError("scores must be an object when provided")
 	}
-	scores, count, err := parseScores(val, "scores")
+	scores, count, err := validation.ParseScores(val, "scores")
 	if err != nil {
 		return err
 	}
@@ -187,36 +178,13 @@ func parseUpdateScores(raw map[string]any, out *UpdateCheckInInput) error {
 	return nil
 }
 
-func parseScores(val any, field string) (dto.CheckInScores, int, error) {
-	m, ok := val.(map[string]any)
-	if !ok || m == nil {
-		return dto.CheckInScores{}, 0, errs.NewValidationError(field + " must be an object")
-	}
-	var scores dto.CheckInScores
-	count := 0
-	for k, rawScore := range m {
-		dim := dto.WorkDim(k)
-		if !isKnownDim(dim) {
-			return dto.CheckInScores{}, 0, errs.NewValidationError(fmt.Sprintf("%s.%s is not a known dimension", field, k))
-		}
-		f, ok := rawScore.(float64)
-		if !ok || !isFinite(f) || f < 0 || f > 100 {
-			return dto.CheckInScores{}, 0, errs.NewValidationError(fmt.Sprintf("%s.%s must be a number between 0 and 100", field, k))
-		}
-		v := f
-		scores.Set(dim, &v)
-		count++
-	}
-	return scores, count, nil
-}
-
 func parseOptionalMaxStay(val any) (*string, error) {
 	if val == nil {
 		return nil, nil //nolint:nilnil // optional field
 	}
 	s, ok := val.(string)
-	if !ok || !slices.Contains(maxStayValues, s) {
-		return nil, errs.NewValidationError("max_stay must be one of " + strings.Join(maxStayValues, "|"))
+	if !ok || !slices.Contains(validation.MaxStayValues, s) {
+		return nil, errs.NewValidationError("max_stay must be one of " + strings.Join(validation.MaxStayValues, "|"))
 	}
 	return &s, nil
 }
@@ -232,8 +200,8 @@ func parseUpdateMaxStay(raw map[string]any, out *UpdateCheckInInput) error {
 		return nil
 	}
 	s, ok := val.(string)
-	if !ok || !slices.Contains(maxStayValues, s) {
-		return errs.NewValidationError("max_stay must be one of " + strings.Join(maxStayValues, "|") + " or null")
+	if !ok || !slices.Contains(validation.MaxStayValues, s) {
+		return errs.NewValidationError("max_stay must be one of " + strings.Join(validation.MaxStayValues, "|") + " or null")
 	}
 	out.MaxStay = &s
 	return nil
@@ -293,7 +261,7 @@ func parseUpdateVisitedAt(raw map[string]any, out *UpdateCheckInInput) error {
 	if val == nil {
 		return errs.NewValidationError("visited_at cannot be null")
 	}
-	parsed, err := parseVisitedAt(val, "visited_at")
+	parsed, err := validation.ParseVisitedAt(val, "visited_at")
 	if err != nil {
 		return err
 	}
@@ -305,11 +273,12 @@ func parseUpdateVisitedAt(raw map[string]any, out *UpdateCheckInInput) error {
 }
 
 func parseUpdatePhotoDeltas(raw map[string]any, out *UpdateCheckInInput) error {
-	addIDs, err := parseOptionalPhotoIDs(raw["add_photo_ids"], "add_photo_ids")
+	photoCap := checkinPhotoCap()
+	addIDs, err := validation.ParseOptionalPhotoIDs(raw["add_photo_ids"], "add_photo_ids", photoCap)
 	if err != nil {
 		return err
 	}
-	removeIDs, err := parseOptionalPhotoIDs(raw["remove_photo_ids"], "remove_photo_ids")
+	removeIDs, err := validation.ParseOptionalPhotoIDs(raw["remove_photo_ids"], "remove_photo_ids", photoCap)
 	if err != nil {
 		return err
 	}
@@ -329,38 +298,6 @@ func parseUpdatePhotoDeltas(raw map[string]any, out *UpdateCheckInInput) error {
 	return nil
 }
 
-func parseOptionalPhotoIDs(val any, field string) ([]string, error) {
-	if val == nil {
-		return nil, nil
-	}
-	list, ok := val.([]any)
-	if !ok {
-		return nil, errs.NewValidationError(field + " must be an array of image UUIDs")
-	}
-	photoCap := checkinPhotoCap()
-	if len(list) > photoCap {
-		return nil, errs.NewValidationError(fmt.Sprintf("%s is limited to %d photos", field, photoCap))
-	}
-	seen := make(map[string]struct{}, len(list))
-	out := make([]string, 0, len(list))
-	for _, entry := range list {
-		raw, ok := entry.(string)
-		if !ok || !validation.IsValidUUID(raw) {
-			return nil, errs.NewValidationError(field + " entries must be image UUIDs from /api/images/upload")
-		}
-		id := strings.ToLower(raw)
-		if _, dup := seen[id]; dup {
-			return nil, errs.NewValidationError(field + " must not contain duplicates")
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
-}
-
 func parseOptionalIdempotencyKey(val any) (*string, error) {
 	if val == nil {
 		return nil, nil //nolint:nilnil // optional field
@@ -371,44 +308,6 @@ func parseOptionalIdempotencyKey(val any) (*string, error) {
 	}
 	lower := strings.ToLower(s)
 	return &lower, nil
-}
-
-func parseVisitedAt(val any, field string) (*time.Time, error) {
-	if val == nil {
-		return nil, nil //nolint:nilnil // optional field
-	}
-	s, ok := val.(string)
-	if !ok {
-		return nil, errs.NewValidationError(field + " must be an ISO timestamp string")
-	}
-	if !iso8601TSRe.MatchString(s) {
-		return nil, errs.NewValidationError(field + " must be an ISO 8601 timestamp")
-	}
-	parsed, err := parseStrictISO8601(s)
-	if err != nil {
-		return nil, errs.NewValidationError(field + " must be an ISO 8601 timestamp")
-	}
-	if parsed.After(time.Now().UTC()) {
-		return nil, errs.NewValidationError(field + " cannot be in the future")
-	}
-	utc := parsed.UTC()
-	return &utc, nil
-}
-
-func parseStrictISO8601(s string) (time.Time, error) {
-	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return t, nil
-	}
-	return time.Parse("2006-01-02T15:04:05.999999999-0700", s)
-}
-
-func isKnownDim(dim dto.WorkDim) bool {
-	dims := dto.WorkDims()
-	return slices.Contains(dims[:], dim)
-}
-
-func isFinite(v float64) bool {
-	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
 func noteMaxChars() int {

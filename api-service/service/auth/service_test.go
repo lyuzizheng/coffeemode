@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dalauth "coffeemode-api/dal/auth"
+	"coffeemode-api/dto"
 	serviceauth "coffeemode-api/service/auth"
+	"coffeemode-api/util"
 	"coffeemode-api/util/async"
 )
 
@@ -232,5 +234,59 @@ func TestIsBetaAllowedAndDeleteSession(t *testing.T) {
 		err := svc.DeleteSession(context.Background(), "tok-del.sig123")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"tok-del"}, repo.deletedTokens)
+	})
+}
+
+func TestInspectSession(t *testing.T) {
+	t.Parallel()
+
+	t.Run("anonymous when beta disabled returns open", func(t *testing.T) {
+		t.Parallel()
+		svc := serviceauth.NewService(&fakeAuthRepo{}, nil)
+		resp, err := svc.InspectSession(context.Background(), nil, false)
+		require.NoError(t, err)
+		assert.Nil(t, resp.User)
+		assert.False(t, resp.BetaEnabled)
+		assert.True(t, resp.BetaAllowed)
+		assert.Equal(t, dto.BetaReasonOpen, resp.BetaReason)
+	})
+
+	t.Run("anonymous when beta enabled returns unauthenticated", func(t *testing.T) {
+		t.Parallel()
+		svc := serviceauth.NewService(&fakeAuthRepo{}, nil)
+		resp, err := svc.InspectSession(context.Background(), nil, true)
+		require.NoError(t, err)
+		assert.Nil(t, resp.User)
+		assert.True(t, resp.BetaEnabled)
+		assert.False(t, resp.BetaAllowed)
+		assert.Equal(t, dto.BetaReasonUnauthenticated, resp.BetaReason)
+	})
+
+	t.Run("signed-in allowlisted returns allowlisted", func(t *testing.T) {
+		t.Parallel()
+		svc := serviceauth.NewService(&fakeAuthRepo{betaAllowed: true}, nil)
+		resp, err := svc.InspectSession(context.Background(), &util.AuthContext{
+			UserID: "u-1", Email: "ok@example.com", Name: "Ada", Image: "https://img/a.png",
+		}, true)
+		require.NoError(t, err)
+		require.NotNil(t, resp.User)
+		assert.Equal(t, "u-1", resp.User.ID)
+		assert.Equal(t, "ok@example.com", *resp.User.Email)
+		assert.Equal(t, "Ada", *resp.User.Name)
+		assert.Equal(t, "https://img/a.png", *resp.User.Image)
+		assert.True(t, resp.BetaAllowed)
+		assert.Equal(t, dto.BetaReasonAllowlisted, resp.BetaReason)
+	})
+
+	t.Run("signed-in not allowlisted returns not_allowlisted", func(t *testing.T) {
+		t.Parallel()
+		svc := serviceauth.NewService(&fakeAuthRepo{betaAllowed: false}, nil)
+		resp, err := svc.InspectSession(context.Background(), &util.AuthContext{
+			UserID: "u-2", Email: "no@example.com",
+		}, true)
+		require.NoError(t, err)
+		require.NotNil(t, resp.User)
+		assert.False(t, resp.BetaAllowed)
+		assert.Equal(t, dto.BetaReasonNotAllowlisted, resp.BetaReason)
 	})
 }

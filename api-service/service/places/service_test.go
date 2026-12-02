@@ -61,6 +61,10 @@ func (s *stubMapKit) GetToken(_ context.Context) (string, error) {
 	return s.token, s.err
 }
 
+func (s *stubMapKit) IsConfigured() bool {
+	return s.token != "" && s.err == nil
+}
+
 func TestService_SearchValidationAndClamping(t *testing.T) {
 	t.Parallel()
 

@@ -9,10 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"coffeemode-api/common/errs"
@@ -190,7 +187,7 @@ func (r *repo) WithTx(tx pgx.Tx) Repository {
 }
 
 func (r *repo) GetProfile(ctx context.Context, userID string) (*ProfileRow, bool, error) {
-	uID, ok := parsePgUUID(userID)
+	uID, ok := dbutil.ParsePgUUID(userID)
 	if !ok {
 		return nil, false, nil
 	}
@@ -207,7 +204,7 @@ func (r *repo) GetProfile(ctx context.Context, userID string) (*ProfileRow, bool
 }
 
 func (r *repo) GetUserStats(ctx context.Context, userID string) (StatsRow, error) {
-	uID, ok := parsePgUUID(userID)
+	uID, ok := dbutil.ParsePgUUID(userID)
 	if !ok {
 		return StatsRow{}, nil
 	}
@@ -223,7 +220,7 @@ func (r *repo) GetUserStats(ctx context.Context, userID string) (StatsRow, error
 }
 
 func (r *repo) UpdateProfile(ctx context.Context, userID string, fields UpdateFields) (*ProfileRow, bool, error) {
-	uID, ok := parsePgUUID(userID)
+	uID, ok := dbutil.ParsePgUUID(userID)
 	if !ok {
 		return nil, false, nil
 	}
@@ -285,7 +282,7 @@ func buildProfileUpdates(f UpdateFields) ([]string, []any) {
 		updates = append(updates, fmt.Sprintf("onboarded = $%d", len(args)+1))
 	}
 	if f.CurrentCityNameSet {
-		args = append(args, textFromPtr(f.CurrentCityName))
+		args = append(args, dbutil.TextFromPtr(f.CurrentCityName))
 		updates = append(updates, fmt.Sprintf("current_city_name = $%d", len(args)+1))
 	}
 	if f.LastLat != nil && f.LastLng != nil {
@@ -298,7 +295,7 @@ func buildProfileUpdates(f UpdateFields) ([]string, []any) {
 }
 
 func (r *repo) GetProfileIdentity(ctx context.Context, userID string) (*IdentityRow, bool, error) {
-	uID, ok := parsePgUUID(userID)
+	uID, ok := dbutil.ParsePgUUID(userID)
 	if !ok {
 		return nil, false, nil
 	}
@@ -308,17 +305,17 @@ func (r *repo) GetProfileIdentity(ctx context.Context, userID string) (*Identity
 		return nil, found, wrapErr
 	}
 	return &IdentityRow{
-		ID:                    uuidString(wrapped.ID),
+		ID:                    dbutil.UUIDString(wrapped.ID),
 		DisplayName:           wrapped.DisplayName,
 		ShowPublicIdentity:    wrapped.ShowPublicIdentity,
-		PublicHandle:          textPtr(wrapped.PublicHandle),
-		IdentityConsentedAt:   tsPtr(wrapped.IdentityConsentedAt),
-		PublicHandleChangedAt: tsPtr(wrapped.PublicHandleChangedAt),
+		PublicHandle:          dbutil.TextPtr(wrapped.PublicHandle),
+		IdentityConsentedAt:   dbutil.TimestamptzPtr(wrapped.IdentityConsentedAt),
+		PublicHandleChangedAt: dbutil.TimestamptzPtr(wrapped.PublicHandleChangedAt),
 	}, true, nil
 }
 
 func (r *repo) IsPublicHandleTakenByOther(ctx context.Context, handle, userID string) (bool, error) {
-	uID, ok := parsePgUUID(userID)
+	uID, ok := dbutil.ParsePgUUID(userID)
 	if !ok {
 		return false, nil
 	}
@@ -337,199 +334,48 @@ func (r *repo) IsPublicHandleTaken(ctx context.Context, handle string) (bool, er
 }
 
 func (r *repo) UpdateProfileIdentity(ctx context.Context, params UpdateIdentityParams) (*IdentityRow, error) {
-	uID, ok := parsePgUUID(params.UserID)
+	uID, ok := dbutil.ParsePgUUID(params.UserID)
 	if !ok {
 		return nil, errs.New(errs.CodeProfileNotFound, "")
 	}
 	row, err := r.q.UpdateProfileIdentity(ctx, model.UpdateProfileIdentityParams{
 		ID:                    uID,
 		ShowPublicIdentity:    params.ShowPublicIdentity,
-		PublicHandle:          textFromPtr(params.PublicHandle),
-		IdentityConsentedAt:   tsFromPtr(params.IdentityConsentedAt),
-		PublicHandleChangedAt: tsFromPtr(params.PublicHandleChangedAt),
+		PublicHandle:          dbutil.TextFromPtr(params.PublicHandle),
+		IdentityConsentedAt:   dbutil.TimestamptzFromPtr(params.IdentityConsentedAt),
+		PublicHandleChangedAt: dbutil.TimestamptzFromPtr(params.PublicHandleChangedAt),
 	})
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		if dbutil.IsUniqueViolation(err) {
 			return nil, ErrUniqueViolation
 		}
 		return nil, dbutil.Wrap(ctx, "dal.profile.UpdateProfileIdentity", err)
 	}
 	return &IdentityRow{
-		ID:                    uuidString(row.ID),
+		ID:                    dbutil.UUIDString(row.ID),
 		DisplayName:           row.DisplayName,
 		ShowPublicIdentity:    row.ShowPublicIdentity,
-		PublicHandle:          textPtr(row.PublicHandle),
-		IdentityConsentedAt:   tsPtr(row.IdentityConsentedAt),
-		PublicHandleChangedAt: tsPtr(row.PublicHandleChangedAt),
+		PublicHandle:          dbutil.TextPtr(row.PublicHandle),
+		IdentityConsentedAt:   dbutil.TimestamptzPtr(row.IdentityConsentedAt),
+		PublicHandleChangedAt: dbutil.TimestamptzPtr(row.PublicHandleChangedAt),
 	}, nil
-}
-
-func (r *repo) AcquireAccountWriteLock(ctx context.Context, userID string) error {
-	return dbutil.Wrap(ctx, "dal.profile.AcquireAccountWriteLock", r.q.AcquireAccountWriteLock(ctx, userID))
-}
-
-func (r *repo) LockAccountScope(ctx context.Context, userID string) ([]AccountScopeRow, error) {
-	uID, ok := parsePgUUID(userID)
-	if !ok {
-		return nil, nil
-	}
-	rows, err := r.q.LockAccountScope(ctx, uID)
-	wrapped, wrapErr := dbutil.WrapWithResult(ctx, "dal.profile.LockAccountScope", rows, err)
-	if wrapErr != nil {
-		return nil, wrapErr
-	}
-	out := make([]AccountScopeRow, 0, len(wrapped))
-	for _, row := range wrapped {
-		var cid *string
-		if row.CheckinID.Valid {
-			s := uuidString(row.CheckinID)
-			cid = &s
-		}
-		out = append(out, AccountScopeRow{
-			CafeID:    uuidString(row.CafeID),
-			CheckinID: cid,
-		})
-	}
-	return out, nil
-}
-
-func (r *repo) TombstoneUserCheckIns(ctx context.Context, userID string) ([][]byte, error) {
-	uID, ok := parsePgUUID(userID)
-	if !ok {
-		return nil, nil
-	}
-	rows, err := r.q.TombstoneUserCheckIns(ctx, uID)
-	return dbutil.WrapWithResult(ctx, "dal.profile.TombstoneUserCheckIns", rows, err)
-}
-
-func (r *repo) PurgeCafeGalleryBySourceIDs(ctx context.Context, cafeID string, checkinIDs []string) error {
-	cID, ok := parsePgUUID(cafeID)
-	if !ok || len(checkinIDs) == 0 {
-		return nil
-	}
-	return dbutil.Wrap(ctx, "dal.profile.PurgeCafeGalleryBySourceIDs", r.q.PurgeCafeGalleryBySourceIDs(ctx, model.PurgeCafeGalleryBySourceIDsParams{
-		ID:      cID,
-		Column2: checkinIDs,
-	}))
-}
-
-func (r *repo) TransferUserCafesToService(ctx context.Context, userID, serviceAccountID string) (int64, error) {
-	uID, ok := parsePgUUID(userID)
-	if !ok {
-		return 0, nil
-	}
-	sID, ok := parsePgUUID(serviceAccountID)
-	if !ok {
-		return 0, nil
-	}
-	n, err := r.q.TransferUserCafesToService(ctx, model.TransferUserCafesToServiceParams{
-		ServiceAccountID: sID,
-		UserID:           uID,
-	})
-	return dbutil.WrapWithResult(ctx, "dal.profile.TransferUserCafesToService", n, err)
-}
-
-func (r *repo) DeleteUserCheckInLikes(ctx context.Context, userID string) error {
-	uID, ok := parsePgUUID(userID)
-	if !ok {
-		return nil
-	}
-	return dbutil.Wrap(ctx, "dal.profile.DeleteUserCheckInLikes", r.q.DeleteUserCheckInLikes(ctx, uID))
-}
-
-func (r *repo) DeleteUserNavigations(ctx context.Context, userID string) error {
-	uID, ok := parsePgUUID(userID)
-	if !ok {
-		return nil
-	}
-	return dbutil.Wrap(ctx, "dal.profile.DeleteUserNavigations", r.q.DeleteUserNavigations(ctx, uID))
-}
-
-func (r *repo) DeleteUserImageUploadIntents(ctx context.Context, userID string) error {
-	uID, ok := parsePgUUID(userID)
-	if !ok {
-		return nil
-	}
-	return dbutil.Wrap(ctx, "dal.profile.DeleteUserImageUploadIntents", r.q.DeleteUserImageUploadIntents(ctx, uID))
-}
-
-func (r *repo) DeleteUserProfile(ctx context.Context, userID string) error {
-	uID, ok := parsePgUUID(userID)
-	if !ok {
-		return nil
-	}
-	return dbutil.Wrap(ctx, "dal.profile.DeleteUserProfile", r.q.DeleteUserProfile(ctx, uID))
-}
-
-func (r *repo) DeleteAuthUser(ctx context.Context, userID string) error {
-	uID, ok := parsePgUUID(userID)
-	if !ok {
-		return nil
-	}
-	return dbutil.Wrap(ctx, "dal.profile.DeleteAuthUser", r.q.DeleteAuthUser(ctx, uID))
 }
 
 func profileRowFromModel(r model.GetProfileByIDRow) ProfileRow {
 	return ProfileRow{
-		ID:                    uuidString(r.ID),
+		ID:                    dbutil.UUIDString(r.ID),
 		DisplayName:           r.DisplayName,
-		AvatarURL:             textPtr(r.AvatarUrl),
+		AvatarURL:             dbutil.TextPtr(r.AvatarUrl),
 		CurrentCity:           r.CurrentCity,
-		CurrentCityName:       textPtr(r.CurrentCityName),
+		CurrentCityName:       dbutil.TextPtr(r.CurrentCityName),
 		HasLastLocation:       r.HasLastLocation,
 		LastLat:               r.LastLat,
 		LastLng:               r.LastLng,
 		Onboarded:             r.Onboarded,
 		CreatedAt:             r.CreatedAt.Time.UTC(),
 		ShowPublicIdentity:    r.ShowPublicIdentity,
-		PublicHandle:          textPtr(r.PublicHandle),
-		IdentityConsentedAt:   tsPtr(r.IdentityConsentedAt),
-		PublicHandleChangedAt: tsPtr(r.PublicHandleChangedAt),
+		PublicHandle:          dbutil.TextPtr(r.PublicHandle),
+		IdentityConsentedAt:   dbutil.TimestamptzPtr(r.IdentityConsentedAt),
+		PublicHandleChangedAt: dbutil.TimestamptzPtr(r.PublicHandleChangedAt),
 	}
-}
-
-func parsePgUUID(raw string) (pgtype.UUID, bool) {
-	parsed, err := uuid.Parse(raw)
-	if err != nil {
-		return pgtype.UUID{}, false
-	}
-	return pgtype.UUID{Bytes: parsed, Valid: true}, true
-}
-
-func uuidString(u pgtype.UUID) string {
-	if !u.Valid {
-		return ""
-	}
-	return uuid.UUID(u.Bytes).String()
-}
-
-func textPtr(t pgtype.Text) *string {
-	if !t.Valid {
-		return nil
-	}
-	v := t.String
-	return &v
-}
-
-func textFromPtr(p *string) pgtype.Text {
-	if p == nil {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: *p, Valid: true}
-}
-
-func tsPtr(t pgtype.Timestamptz) *time.Time {
-	if !t.Valid {
-		return nil
-	}
-	v := t.Time.UTC()
-	return &v
-}
-
-func tsFromPtr(p *time.Time) pgtype.Timestamptz {
-	if p == nil {
-		return pgtype.Timestamptz{}
-	}
-	return pgtype.Timestamptz{Time: p.UTC(), Valid: true}
 }

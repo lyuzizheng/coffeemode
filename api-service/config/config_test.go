@@ -129,3 +129,16 @@ func TestParseBetaMode(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigCacheEnabledDefault(t *testing.T) {
+	orig := config.AppConfig
+	t.Cleanup(func() { config.AppConfig = orig })
+
+	t.Setenv("CACHE_ENABLED", "")
+	config.LoadConfig()
+	assert.True(t, config.AppConfig.CacheEnabled)
+
+	t.Setenv("CACHE_ENABLED", "false")
+	config.LoadConfig()
+	assert.False(t, config.AppConfig.CacheEnabled)
+}

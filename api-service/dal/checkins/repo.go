@@ -7,7 +7,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -214,11 +213,11 @@ func (r *repo) AcquireCreateCheckInLock(ctx context.Context, userID, cafeID stri
 }
 
 func (r *repo) CafeExists(ctx context.Context, cafeID, viewerID string) (bool, error) {
-	pgCafeID, ok := parsePgUUID(cafeID)
+	pgCafeID, ok := dbutil.ParsePgUUID(cafeID)
 	if !ok {
 		return false, nil
 	}
-	if pgViewerID, hasViewer := parsePgUUIDOptional(viewerID); hasViewer {
+	if pgViewerID, hasViewer := dbutil.ParsePgUUIDOptional(viewerID); hasViewer {
 		_, err := r.q.CafeExistsForViewer(ctx, model.CafeExistsForViewerParams{
 			ID:        pgCafeID,
 			CreatedBy: pgViewerID,
@@ -232,8 +231,8 @@ func (r *repo) CafeExists(ctx context.Context, cafeID, viewerID string) (bool, e
 }
 
 func (r *repo) SelectIdempotentCheckIn(ctx context.Context, userID, idempotencyKey string) (string, bool, error) {
-	pgUserID, okUser := parsePgUUID(userID)
-	pgKey, okKey := parsePgUUID(idempotencyKey)
+	pgUserID, okUser := dbutil.ParsePgUUID(userID)
+	pgKey, okKey := dbutil.ParsePgUUID(idempotencyKey)
 	if !okUser || !okKey {
 		return "", false, ErrInvalidID
 	}
@@ -245,12 +244,12 @@ func (r *repo) SelectIdempotentCheckIn(ctx context.Context, userID, idempotencyK
 	if wrapErr != nil || !found {
 		return "", false, wrapErr
 	}
-	return uuidString(rawID), true, nil
+	return dbutil.UUIDString(rawID), true, nil
 }
 
 func (r *repo) SelectRecentCheckIn(ctx context.Context, cafeID, userID string, revisitWindowHours int) (string, bool, error) {
-	pgCafeID, okCafe := parsePgUUID(cafeID)
-	pgUserID, okUser := parsePgUUID(userID)
+	pgCafeID, okCafe := dbutil.ParsePgUUID(cafeID)
+	pgUserID, okUser := dbutil.ParsePgUUID(userID)
 	if !okCafe || !okUser {
 		return "", false, ErrInvalidID
 	}
@@ -263,26 +262,22 @@ func (r *repo) SelectRecentCheckIn(ctx context.Context, cafeID, userID string, r
 	if wrapErr != nil || !found {
 		return "", false, wrapErr
 	}
-	return uuidString(rawID), true, nil
+	return dbutil.UUIDString(rawID), true, nil
 }
 
 func (r *repo) InsertRegularCheckIn(ctx context.Context, params InsertRegularCheckInParams) (string, bool, error) {
-	pgCafeID, okCafe := parsePgUUID(params.CafeID)
-	pgUserID, okUser := parsePgUUID(params.UserID)
+	pgCafeID, okCafe := dbutil.ParsePgUUID(params.CafeID)
+	pgUserID, okUser := dbutil.ParsePgUUID(params.UserID)
 	if !okCafe || !okUser {
 		return "", false, ErrInvalidID
 	}
 	var pgKey pgtype.UUID
 	if params.IdempotencyKey != nil && *params.IdempotencyKey != "" {
-		parsedKey, okKey := parsePgUUID(*params.IdempotencyKey)
+		parsedKey, okKey := dbutil.ParsePgUUID(*params.IdempotencyKey)
 		if !okKey {
 			return "", false, ErrInvalidID
 		}
 		pgKey = parsedKey
-	}
-	var pgVisited pgtype.Timestamptz
-	if params.VisitedAt != nil {
-		pgVisited = pgtype.Timestamptz{Time: params.VisitedAt.UTC(), Valid: true}
 	}
 
 	id, err := r.q.InsertRegularCheckIn(ctx, model.InsertRegularCheckInParams{
@@ -290,20 +285,20 @@ func (r *repo) InsertRegularCheckIn(ctx context.Context, params InsertRegularChe
 		UserID:         pgUserID,
 		Column3:        params.ScoresJSON,
 		Column4:        params.PhotosJSON,
-		MaxStay:        textFromPtr(params.MaxStay),
-		Note:           textFromPtr(params.Note),
-		VisitedAt:      pgVisited,
+		MaxStay:        dbutil.TextFromPtr(params.MaxStay),
+		Note:           dbutil.TextFromPtr(params.Note),
+		VisitedAt:      dbutil.TimestamptzFromPtr(params.VisitedAt),
 		IdempotencyKey: pgKey,
 	})
 	rawID, found, wrapErr := dbutil.WrapNotFound(ctx, "checkins.InsertRegularCheckIn", id, err)
 	if wrapErr != nil || !found {
 		return "", false, wrapErr
 	}
-	return uuidString(rawID), true, nil
+	return dbutil.UUIDString(rawID), true, nil
 }
 
 func (r *repo) SetCheckinPhotos(ctx context.Context, checkinID string, photosJSON []byte) error {
-	pgID, ok := parsePgUUID(checkinID)
+	pgID, ok := dbutil.ParsePgUUID(checkinID)
 	if !ok {
 		return ErrInvalidID
 	}
@@ -315,8 +310,8 @@ func (r *repo) SetCheckinPhotos(ctx context.Context, checkinID string, photosJSO
 }
 
 func (r *repo) AutoResolveNavigations(ctx context.Context, userID, cafeID string) error {
-	pgUserID, okUser := parsePgUUID(userID)
-	pgCafeID, okCafe := parsePgUUID(cafeID)
+	pgUserID, okUser := dbutil.ParsePgUUID(userID)
+	pgCafeID, okCafe := dbutil.ParsePgUUID(cafeID)
 	if !okUser || !okCafe {
 		return ErrInvalidID
 	}
@@ -328,8 +323,8 @@ func (r *repo) AutoResolveNavigations(ctx context.Context, userID, cafeID string
 }
 
 func (r *repo) GetLastCheckInForCafe(ctx context.Context, userID, cafeID string) (*LastCheckInRow, bool, error) {
-	pgUserID, okUser := parsePgUUID(userID)
-	pgCafeID, okCafe := parsePgUUID(cafeID)
+	pgUserID, okUser := dbutil.ParsePgUUID(userID)
+	pgCafeID, okCafe := dbutil.ParsePgUUID(cafeID)
 	if !okUser || !okCafe {
 		return nil, false, nil
 	}
@@ -342,153 +337,13 @@ func (r *repo) GetLastCheckInForCafe(ctx context.Context, userID, cafeID string)
 		return nil, false, wrapErr
 	}
 	return &LastCheckInRow{
-		ID:        uuidString(res.ID),
+		ID:        dbutil.UUIDString(res.ID),
 		Scores:    res.Scores,
-		MaxStay:   textPtr(res.MaxStay),
-		Note:      textPtr(res.Note),
+		MaxStay:   dbutil.TextPtr(res.MaxStay),
+		Note:      dbutil.TextPtr(res.Note),
 		Photos:    res.Photos,
 		VisitedAt: res.VisitedAt.Time.UTC(),
 	}, true, nil
-}
-
-func (r *repo) GetCheckInCafeID(ctx context.Context, checkinID string) (string, bool, error) {
-	pgID, ok := parsePgUUID(checkinID)
-	if !ok {
-		return "", false, ErrInvalidID
-	}
-	cafeID, err := r.q.GetCheckInCafeID(ctx, pgID)
-	res, found, wrapErr := dbutil.WrapNotFound(ctx, "checkins.GetCheckInCafeID", cafeID, err)
-	if wrapErr != nil || !found {
-		return "", false, wrapErr
-	}
-	return uuidString(res), true, nil
-}
-
-func (r *repo) LockCafeForUpdate(ctx context.Context, cafeID string) error {
-	pgID, ok := parsePgUUID(cafeID)
-	if !ok {
-		return ErrInvalidID
-	}
-	_, err := r.q.LockCafeForUpdate(ctx, pgID)
-	_, _, wrapErr := dbutil.WrapNotFound(ctx, "checkins.LockCafeForUpdate", true, err)
-	return wrapErr
-}
-
-func (r *repo) LockCheckInForUpdate(ctx context.Context, checkinID string) (*LockedCheckInRow, bool, error) {
-	pgID, ok := parsePgUUID(checkinID)
-	if !ok {
-		return nil, false, ErrInvalidID
-	}
-	row, err := r.q.LockCheckInForUpdate(ctx, pgID)
-	res, found, wrapErr := dbutil.WrapNotFound(ctx, "checkins.LockCheckInForUpdate", row, err)
-	if wrapErr != nil || !found {
-		return nil, false, wrapErr
-	}
-	var deletedAt *time.Time
-	if res.DeletedAt.Valid {
-		t := res.DeletedAt.Time.UTC()
-		deletedAt = &t
-	}
-	return &LockedCheckInRow{
-		ID:        uuidString(res.ID),
-		CafeID:    uuidString(res.CafeID),
-		UserID:    uuidString(res.UserID),
-		Photos:    res.Photos,
-		DeletedAt: deletedAt,
-	}, true, nil
-}
-
-func (r *repo) RemoveGalleryPhotos(ctx context.Context, cafeID, checkinID string, photoIDs []string) error {
-	if len(photoIDs) == 0 {
-		return nil
-	}
-	pgCafeID, okCafe := parsePgUUID(cafeID)
-	if !okCafe || !validation.IsValidUUID(checkinID) {
-		return ErrInvalidID
-	}
-	err := r.q.RemoveGalleryPhotos(ctx, model.RemoveGalleryPhotosParams{
-		ID:      pgCafeID,
-		Column2: checkinID,
-		Column3: photoIDs,
-	})
-	return dbutil.Wrap(ctx, "checkins.RemoveGalleryPhotos", err)
-}
-
-func (r *repo) SoftDeleteCheckIn(ctx context.Context, checkinID string) error {
-	pgID, ok := parsePgUUID(checkinID)
-	if !ok {
-		return ErrInvalidID
-	}
-	err := r.q.SoftDeleteCheckIn(ctx, pgID)
-	return dbutil.Wrap(ctx, "checkins.SoftDeleteCheckIn", err)
-}
-
-func (r *repo) PurgeCafeGalleryBySourceIDs(ctx context.Context, cafeID string, checkinIDs []string) error {
-	if len(checkinIDs) == 0 {
-		return nil
-	}
-	pgCafeID, ok := parsePgUUID(cafeID)
-	if !ok {
-		return ErrInvalidID
-	}
-	err := r.q.PurgeCafeGalleryBySourceIDs(ctx, model.PurgeCafeGalleryBySourceIDsParams{
-		ID:      pgCafeID,
-		Column2: checkinIDs,
-	})
-	return dbutil.Wrap(ctx, "checkins.PurgeCafeGalleryBySourceIDs", err)
-}
-
-func (r *repo) GetCheckInLikesCount(ctx context.Context, checkinID string) (int, error) {
-	pgID, ok := parsePgUUID(checkinID)
-	if !ok {
-		return 0, ErrInvalidID
-	}
-	count, err := r.q.GetCheckInLikesCount(ctx, pgID)
-	res, found, wrapErr := dbutil.WrapNotFound(ctx, "checkins.GetCheckInLikesCount", count, err)
-	if wrapErr != nil || !found {
-		return 0, wrapErr
-	}
-	return int(res), nil
-}
-
-func parsePgUUID(raw string) (pgtype.UUID, bool) {
-	if !validation.IsValidUUID(raw) {
-		return pgtype.UUID{}, false
-	}
-	parsed, err := uuid.Parse(raw)
-	if err != nil {
-		return pgtype.UUID{}, false
-	}
-	return pgtype.UUID{Bytes: parsed, Valid: true}, true
-}
-
-func parsePgUUIDOptional(raw string) (pgtype.UUID, bool) {
-	if raw == "" {
-		return pgtype.UUID{}, false
-	}
-	return parsePgUUID(raw)
-}
-
-func uuidString(u pgtype.UUID) string {
-	if !u.Valid {
-		return ""
-	}
-	return uuid.UUID(u.Bytes).String()
-}
-
-func textPtr(t pgtype.Text) *string {
-	if !t.Valid {
-		return nil
-	}
-	s := t.String
-	return &s
-}
-
-func textFromPtr(p *string) pgtype.Text {
-	if p == nil {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: *p, Valid: true}
 }
 
 func clampNonNegInt32(v int) int32 {

@@ -33,5 +33,29 @@ type RuntimeBanner struct {
 
 // RuntimeConfigResponse matches GET /api/config in web/app/api/config/route.ts.
 type RuntimeConfigResponse struct {
-	Banners []RuntimeBanner `json:"banners"`
+	Banners          []RuntimeBanner `json:"banners"`
+	MapKitConfigured bool            `json:"mapkit_configured"`
+}
+
+const (
+	BetaReasonOpen            = "open"
+	BetaReasonAllowlisted     = "allowlisted"
+	BetaReasonUnauthenticated = "unauthenticated"
+	BetaReasonNotAllowlisted  = "not_allowlisted"
+)
+
+// SessionUser is the authenticated user identity returned by GET /api/session.
+type SessionUser struct {
+	ID    string  `json:"id"`
+	Email *string `json:"email"`
+	Name  *string `json:"name"`
+	Image *string `json:"image"`
+}
+
+// SessionResponse is returned by GET /api/session for thin-SSR session + beta verification.
+type SessionResponse struct {
+	User        *SessionUser `json:"user"`
+	BetaEnabled bool         `json:"beta_enabled"`
+	BetaAllowed bool         `json:"beta_allowed"`
+	BetaReason  string       `json:"beta_reason"`
 }

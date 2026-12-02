@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"coffeemode-api/common/meta"
+	"coffeemode-api/dto"
 	"coffeemode-api/middleware"
 	"coffeemode-api/util"
 )
@@ -42,6 +43,10 @@ func (f *fakeAuthService) IsBetaAllowed(_ context.Context, email string) (bool, 
 
 func (f *fakeAuthService) DeleteSession(_ context.Context, _ string) error {
 	return nil
+}
+
+func (f *fakeAuthService) InspectSession(_ context.Context, _ *util.AuthContext, _ bool) (*dto.SessionResponse, error) {
+	return &dto.SessionResponse{BetaAllowed: true, BetaReason: dto.BetaReasonOpen}, nil
 }
 
 func TestAuthMiddleware(t *testing.T) {

@@ -13,8 +13,10 @@ import (
 
 	"coffeemode-api/common/meta"
 	"coffeemode-api/dal/model"
+	"coffeemode-api/dto"
 	handlercore "coffeemode-api/handler"
 	handlersystem "coffeemode-api/handler/system"
+	serviceauth "coffeemode-api/service/auth"
 	servicesystem "coffeemode-api/service/system"
 	"coffeemode-api/util"
 )
@@ -133,5 +135,95 @@ func TestSystemHandlers(t *testing.T) {
 		first, ok := banners[0].(map[string]any)
 		require.True(t, ok)
 		assert.Equal(t, "live-1", first["id"])
+		assert.Equal(t, false, body["mapkit_configured"])
+	})
+
+	t.Run("Config reports mapkit_configured true when MapKit client is configured", func(t *testing.T) {
+		svc := servicesystem.NewService(&fakeRepo{}, fixedClock{now: now}, "1.2.3", "production", fakeMapKit{configured: true})
+		handlersystem.SetService(svc)
+		t.Cleanup(func() { handlersystem.SetService(nil) })
+
+		c := app.NewContext(0)
+		handlercore.WrapCustomHandler(handlersystem.Config)(context.Background(), c)
+		assert.Equal(t, http.StatusOK, c.Response.StatusCode())
+
+		body, err := util.UnmarshalToMap(c.Response.Body())
+		require.NoError(t, err)
+		assert.Equal(t, true, body["mapkit_configured"])
+	})
+}
+
+type fakeMapKit struct{ configured bool }
+
+func (f fakeMapKit) GetToken(_ context.Context) (string, error) { return "", nil }
+func (f fakeMapKit) IsConfigured() bool                         { return f.configured }
+
+type fakeSessionAuthSvc struct {
+	serviceauth.Service
+	resp *dto.SessionResponse
+	err  error
+}
+
+func (f *fakeSessionAuthSvc) InspectSession(_ context.Context, _ *util.AuthContext, _ bool) (*dto.SessionResponse, error) {
+	return f.resp, f.err
+}
+
+func TestSessionHandler(t *testing.T) {
+	t.Run("open anonymous returns user null and beta_reason open", func(t *testing.T) {
+		handlersystem.SetAuthService(&fakeSessionAuthSvc{
+			resp: &dto.SessionResponse{
+				User:        nil,
+				BetaEnabled: false,
+				BetaAllowed: true,
+				BetaReason:  dto.BetaReasonOpen,
+			},
+		})
+		handlersystem.SetBetaEnabledFunc(func() bool { return false })
+		t.Cleanup(func() {
+			handlersystem.SetAuthService(nil)
+			handlersystem.SetBetaEnabledFunc(nil)
+		})
+
+		c := app.NewContext(0)
+		handlercore.WrapCustomHandler(handlersystem.Session)(context.Background(), c)
+		assert.Equal(t, http.StatusOK, c.Response.StatusCode())
+		assert.Equal(t, "no-store, private", string(c.Response.Header.Peek("Cache-Control")))
+		assert.Equal(t, "Cookie", string(c.Response.Header.Peek("Vary")))
+
+		body, err := util.UnmarshalToMap(c.Response.Body())
+		require.NoError(t, err)
+		assert.Nil(t, body["user"])
+		assert.Equal(t, false, body["beta_enabled"])
+		assert.Equal(t, true, body["beta_allowed"])
+		assert.Equal(t, "open", body["beta_reason"])
+	})
+
+	t.Run("not_allowlisted expires session cookies and returns 200", func(t *testing.T) {
+		email := "denied@example.com"
+		handlersystem.SetAuthService(&fakeSessionAuthSvc{
+			resp: &dto.SessionResponse{
+				User:        &dto.SessionUser{ID: "u-1", Email: &email},
+				BetaEnabled: true,
+				BetaAllowed: false,
+				BetaReason:  dto.BetaReasonNotAllowlisted,
+			},
+		})
+		handlersystem.SetBetaEnabledFunc(func() bool { return true })
+		t.Cleanup(func() {
+			handlersystem.SetAuthService(nil)
+			handlersystem.SetBetaEnabledFunc(nil)
+		})
+
+		c := app.NewContext(0)
+		c.Request.Header.Set("Cookie", "cm_auth.session_token=tok123")
+		handlercore.WrapCustomHandler(handlersystem.Session)(context.Background(), c)
+		assert.Equal(t, http.StatusOK, c.Response.StatusCode())
+		assert.Contains(t, string(c.Response.Header.Peek("Set-Cookie")), "Max-Age=0")
+
+		body, err := util.UnmarshalToMap(c.Response.Body())
+		require.NoError(t, err)
+		assert.Equal(t, true, body["beta_enabled"])
+		assert.Equal(t, false, body["beta_allowed"])
+		assert.Equal(t, "not_allowlisted", body["beta_reason"])
 	})
 }

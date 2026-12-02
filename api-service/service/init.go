@@ -38,7 +38,7 @@ func Init() {
 	queries := model.New(pool)
 
 	systemRepo := dalsystem.NewRepository(queries)
-	servicesystem.Init(systemRepo, config.AppConfig.AppVersion, config.AppConfig.Environment)
+	servicesystem.Init(systemRepo, config.AppConfig.AppVersion, config.AppConfig.Environment, mapkit.GetClient())
 
 	authRepo := dalauth.NewRepository(queries)
 	serviceauth.Init(authRepo)

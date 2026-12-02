@@ -47,6 +47,7 @@ type Config struct {
 // Client mints and memoizes Apple MapKit JS ES256 JWTs.
 type Client interface {
 	GetToken(ctx context.Context) (string, error)
+	IsConfigured() bool
 }
 
 type memoEntry struct {
@@ -93,6 +94,11 @@ func NewClient(cfg Config, nowFn func() time.Time) Client {
 		cfg:   normalizeConfig(cfg),
 		nowFn: nowFn,
 	}
+}
+
+// IsConfigured reports whether valid MapKit signing credentials and origin are present.
+func (c *client) IsConfigured() bool {
+	return c != nil && c.cfg != nil
 }
 
 // GetToken returns a memoized or freshly signed 15-minute ES256 MapKit JS JWT.

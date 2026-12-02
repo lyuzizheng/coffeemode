@@ -146,6 +146,42 @@ func TestS1_AuthBetaOriginAndRateLimit(t *testing.T) {
 			nil,
 		)
 		RequireStatus(t, okResp, okBody, http.StatusOK)
+
+		// GET /api/session reports beta status directly (no BetaGateMiddleware):
+		// 1) Anonymous -> 200, user=null, beta_enabled=true, beta_allowed=false, beta_reason=unauthenticated.
+		sessAnonResp, sessAnonBody := h.DoJSON(t, http.MethodGet, "/api/session", nil, nil)
+		RequireStatus(t, sessAnonResp, sessAnonBody, http.StatusOK)
+		sessAnon := DecodeMap(t, sessAnonBody)
+		if sessAnon["user"] != nil || sessAnon["beta_enabled"] != true || sessAnon["beta_allowed"] != false || sessAnon["beta_reason"] != "unauthenticated" {
+			t.Fatalf("unexpected anonymous /api/session response: %v", sessAnon)
+		}
+
+		// 2) Denied user -> 200, beta_allowed=false, beta_reason=not_allowlisted + expired cookie.
+		sessDeniedResp, sessDeniedBody := h.DoWithCookie(t, http.MethodGet, "/api/session", deniedUser.CookieHeader, nil, nil)
+		RequireStatus(t, sessDeniedResp, sessDeniedBody, http.StatusOK)
+		sessDenied := DecodeMap(t, sessDeniedBody)
+		if sessDenied["beta_allowed"] != false || sessDenied["beta_reason"] != "not_allowlisted" {
+			t.Fatalf("unexpected denied /api/session response: %v", sessDenied)
+		}
+		if !strings.Contains(strings.Join(sessDeniedResp.Header.Values("Set-Cookie"), "\n"), "Max-Age=0") {
+			t.Fatalf("expected expired Set-Cookie on /api/session not_allowlisted")
+		}
+
+		// 3) Allowlisted user -> 200, beta_allowed=true, beta_reason=allowlisted.
+		sessOKResp, sessOKBody := h.DoWithCookie(t, http.MethodGet, "/api/session", allowedUser.CookieHeader, nil, nil)
+		RequireStatus(t, sessOKResp, sessOKBody, http.StatusOK)
+		sessOK := DecodeMap(t, sessOKBody)
+		if sessOK["beta_allowed"] != true || sessOK["beta_reason"] != "allowlisted" {
+			t.Fatalf("unexpected allowlisted /api/session response: %v", sessOK)
+		}
+
+		// GET /api/config includes mapkit_configured boolean.
+		cfgResp, cfgBody := h.DoJSON(t, http.MethodGet, "/api/config", nil, nil)
+		RequireStatus(t, cfgResp, cfgBody, http.StatusOK)
+		cfgMap := DecodeMap(t, cfgBody)
+		if _, ok := cfgMap["mapkit_configured"].(bool); !ok {
+			t.Fatalf("expected boolean mapkit_configured on /api/config, got %v", cfgMap)
+		}
 	})
 
 	t.Run("rate_limit_429_and_retry_after", func(t *testing.T) {

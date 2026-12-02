@@ -56,6 +56,13 @@ func registerSystemRoutes(api *route.RouterGroup) {
 		middleware.RateLimitMiddleware("runtime-config", middleware.WithIPOnly()),
 		handlercore.WrapCustomHandler(handlersystem.Config),
 	)
+	// Intentionally mounted without BetaGateMiddleware because /api/session reports beta status.
+	api.GET(
+		"/session",
+		middleware.OptionalAuthMiddleware(),
+		middleware.RateLimitMiddleware("profile-read", middleware.WithIPOnly()),
+		handlercore.WrapCustomHandler(handlersystem.Session),
+	)
 }
 
 func registerPlacesRoutes(api *route.RouterGroup) {

@@ -135,14 +135,19 @@ func (r *repo) GetCafeVisibilityRow(ctx context.Context, cafeID string) (*CafeVi
 	}, true, nil
 }
 
-func (r *repo) UpdateCafeVisibility(ctx context.Context, cafeID, visibility string) error {
+func (r *repo) UpdateCafeVisibility(ctx context.Context, cafeID, userID, visibility string) (int64, error) {
 	cid, err := parseRequiredUUID(cafeID)
 	if err != nil {
-		return dbutil.Wrap(ctx, "cafes.UpdateCafeVisibility", ErrInvalidID)
+		return 0, dbutil.Wrap(ctx, "cafes.UpdateCafeVisibility", ErrInvalidID)
 	}
-	err = r.q.UpdateCafeVisibility(ctx, model.UpdateCafeVisibilityParams{
+	uid, err := parseRequiredUUID(userID)
+	if err != nil {
+		return 0, dbutil.Wrap(ctx, "cafes.UpdateCafeVisibility", ErrInvalidID)
+	}
+	affected, err := r.q.UpdateCafeVisibility(ctx, model.UpdateCafeVisibilityParams{
 		ID:         cid,
 		Visibility: visibility,
+		CreatedBy:  uid,
 	})
-	return dbutil.Wrap(ctx, "cafes.UpdateCafeVisibility", err)
+	return dbutil.WrapWithResult(ctx, "cafes.UpdateCafeVisibility", affected, err)
 }

@@ -122,7 +122,9 @@ func (s *service) ResolveSession(ctx context.Context, rawCookieToken string) (*u
 		return nil, ErrSessionNotFound
 	}
 
+	refreshed := false
 	if now.Sub(rec.UpdatedAt) >= SessionUpdateAge {
+		refreshed = true
 		newExpiry := now.Add(SessionExpiresIn)
 		sessionID := rec.ID
 		async.GoWithTimeout(
@@ -138,11 +140,12 @@ func (s *service) ResolveSession(ctx context.Context, rawCookieToken string) (*u
 	}
 
 	return &util.AuthContext{
-		UserID:    rec.UserID,
-		Email:     rec.Email,
-		Name:      rec.Name,
-		Image:     rec.Image,
-		SessionID: rec.ID,
+		UserID:           rec.UserID,
+		Email:            rec.Email,
+		Name:             rec.Name,
+		Image:            rec.Image,
+		SessionID:        rec.ID,
+		SessionRefreshed: refreshed,
 	}, nil
 }
 

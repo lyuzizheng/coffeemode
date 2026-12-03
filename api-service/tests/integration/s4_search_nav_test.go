@@ -327,4 +327,31 @@ func TestS4_SearchAndNavigations(t *testing.T) {
 	if autoPrompt.Prompt != nil {
 		t.Fatalf("expected navigation auto-resolved on check-in, still got prompt %+v", autoPrompt.Prompt)
 	}
+
+	// 3. Unrated dimension (n=0) + dimension filter (filter_wifi=3) must not cause Postgres 22012 division-by-zero.
+	if _, err := h.DB.ExecContext(
+		ctx,
+		`INSERT INTO cafes (name, location, city, visibility, created_by, work_stats)
+		 VALUES (
+		   'Zero Dim Roasters',
+		   ST_SetSRID(ST_MakePoint(139.7126, 35.6655), 4326)::geography,
+		   'Tokyo',
+		   'public',
+		   $1,
+		   '{"n_checkins":1,"dims":{"wifi":{"sum":0,"n":0},"overall":{"sum":0,"n":0}}}'::jsonb
+		 )`,
+		user.UserID,
+	); err != nil {
+		t.Fatalf("insert unrated-dim cafe: %v", err)
+	}
+
+	dimResp, dimRaw := h.DoJSON(t, http.MethodGet, "/api/search?city=Tokyo&filter_wifi=3&filter_overall=3", nil, nil)
+	RequireStatus(t, dimResp, dimRaw, http.StatusOK)
+	var dimOut dto.SearchResponse
+	DecodeJSON(t, dimRaw, &dimOut)
+	for _, item := range dimOut.Results {
+		if item.Cafe != nil && item.Cafe.Name == "Zero Dim Roasters" {
+			t.Fatalf("expected unrated wifi cafe to be excluded by filter_wifi=3, got %+v", item.Cafe)
+		}
+	}
 }

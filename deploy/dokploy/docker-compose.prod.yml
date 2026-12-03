@@ -56,6 +56,7 @@ services:
         # (BRAWUKA-564); the secret stays server-side in .env.prod.
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
         APP_ENV: ${APP_ENV:?APP_ENV must be set in shell environment, via docker compose --env-file .env.prod, or Dokploy environment}
+        API_SERVICE_URL: ${API_SERVICE_URL:-http://api-prod:8080}
     container_name: coffeemode-web-prod
     restart: unless-stopped
     depends_on:
@@ -69,6 +70,7 @@ services:
       HOSTNAME: 0.0.0.0
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in shell environment, via docker compose --env-file .env.prod, or Dokploy environment}
       AUTH_SERVICE_URL: http://auth-prod:3001
+      API_SERVICE_URL: ${API_SERVICE_URL:-http://api-prod:8080}
       # OpenTelemetry → Grafana Cloud Tempo (BRAWUKA-606). Non-secret, so it is
       # pinned here instead of left to a Dokploy env paste. The credential
       # (`OTEL_EXPORTER_OTLP_HEADERS`) stays in .env.prod.

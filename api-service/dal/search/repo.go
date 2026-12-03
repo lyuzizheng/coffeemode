@@ -211,7 +211,7 @@ func buildSearchConditions(params CafeSearchParams) ([]string, []any) {
 		if d.val != nil {
 			values = append(values, *d.val)
 			conditions = append(conditions, fmt.Sprintf(
-				"((work_stats->'dims'->'%s'->>'n')::numeric > 0 AND ((work_stats->'dims'->'%s'->>'sum')::numeric / (work_stats->'dims'->'%s'->>'n')::numeric) >= $%d)",
+				"(CASE WHEN (work_stats->'dims'->'%s'->>'n')::numeric > 0 THEN ((work_stats->'dims'->'%s'->>'sum')::numeric / NULLIF((work_stats->'dims'->'%s'->>'n')::numeric, 0)) >= $%d ELSE false END)",
 				d.dim, d.dim, d.dim, len(values),
 			))
 		}
@@ -221,7 +221,7 @@ func buildSearchConditions(params CafeSearchParams) ([]string, []any) {
 		values = append(values, *params.FilterOverall)
 		idx := len(values)
 		conditions = append(conditions, fmt.Sprintf(
-			"(CASE WHEN work_stats->>'experience_score' IS NOT NULL THEN (work_stats->>'experience_score')::numeric >= $%d WHEN (work_stats->'dims'->'overall'->>'n')::numeric > 0 THEN ((work_stats->'dims'->'overall'->>'sum')::numeric / (work_stats->'dims'->'overall'->>'n')::numeric) >= $%d ELSE false END)",
+			"(CASE WHEN work_stats->>'experience_score' IS NOT NULL THEN (work_stats->>'experience_score')::numeric >= $%d WHEN (work_stats->'dims'->'overall'->>'n')::numeric > 0 THEN ((work_stats->'dims'->'overall'->>'sum')::numeric / NULLIF((work_stats->'dims'->'overall'->>'n')::numeric, 0)) >= $%d ELSE false END)",
 			idx, idx,
 		))
 	}

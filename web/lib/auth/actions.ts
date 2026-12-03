@@ -54,12 +54,13 @@ export async function signOut(
     const protoHost = getProtoHost(requestHeaders);
     return protoHost && isAllowedOrigin(protoHost) ? protoHost : null;
   })();
+  const origin = requestHeaders.get("origin") ?? fallbackOrigin;
   let revoked = false;
   try {
     const response = await callAuthService("/api/auth/sign-out", {
       method: "POST",
       headers: {
-        origin: requestHeaders.get("origin") ?? fallbackOrigin ?? "",
+        origin: origin ?? "",
         ...(requestHeaders.get("cookie") ? { cookie: requestHeaders.get("cookie")! } : {}),
         ...clientHintHeaders(requestHeaders),
       },
@@ -80,6 +81,7 @@ export async function signOut(
     try {
       await apiFetch("/api/session", {
         method: "DELETE",
+        ...(origin ? { headers: { origin } } : {}),
         requestHeaders,
       });
     } catch (error) {

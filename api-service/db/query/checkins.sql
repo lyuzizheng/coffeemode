@@ -53,6 +53,11 @@ SELECT cafe_id
 FROM checkins
 WHERE id = $1;
 
+-- name: GetCheckInOwner :one
+SELECT user_id, deleted_at
+FROM checkins
+WHERE id = $1;
+
 -- name: LockCheckInForUpdate :one
 SELECT id, cafe_id, user_id, is_creation, scores, max_stay, note, photos, visited_at, deleted_at
 FROM checkins

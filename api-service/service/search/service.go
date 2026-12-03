@@ -110,7 +110,7 @@ func (s *serviceImpl) ExecuteCached(ctx context.Context, filters Filters) (*dto.
 	if err != nil {
 		return nil, err
 	}
-	if hasVersion {
+	if hasVersion && res.SearchMode != SearchModeLive && res.Response != nil && !isPOIDegraded(res.Response.Warnings) {
 		s.cache.Set(key, version, res.SearchMode, res.Response, now)
 	}
 	return res, nil

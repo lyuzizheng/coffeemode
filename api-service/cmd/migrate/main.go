@@ -13,7 +13,7 @@ import (
 )
 
 func main() {
-	dbFlag := flag.String("database", "", "Postgres connection string (defaults to DATABASE_URL)")
+	dbFlag := flag.String("database", "", "Postgres connection string (defaults to MIGRATOR_DATABASE_URL, then DATABASE_URL)")
 	flag.Parse()
 
 	zapLogger := logger.NewLogger(false)
@@ -21,10 +21,13 @@ func main() {
 
 	dbURL := strings.TrimSpace(*dbFlag)
 	if dbURL == "" {
+		dbURL = strings.TrimSpace(os.Getenv("MIGRATOR_DATABASE_URL"))
+	}
+	if dbURL == "" {
 		dbURL = strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	}
 	if dbURL == "" {
-		logger.CtxFatalf(context.Background(), "[cmd/migrate] DATABASE_URL or -database is required")
+		logger.CtxFatalf(context.Background(), "[cmd/migrate] MIGRATOR_DATABASE_URL, DATABASE_URL, or -database is required")
 	}
 
 	dal.RunMigrations(dbURL)

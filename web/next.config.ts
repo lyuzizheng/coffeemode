@@ -161,6 +161,14 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // Runtime config edge cache (BRAWUKA-284): overrides /api/:path* no-store.
+        source: "/api/config",
+        headers: [{
+          key: "Cache-Control",
+          value: `public, s-maxage=${appConfig.runtimeConfig.responseCache.sMaxAgeSeconds}, stale-while-revalidate=${appConfig.runtimeConfig.responseCache.staleWhileRevalidateSeconds}`,
+        }],
+      },
+      {
         // The SSR cafe shell is public content (DG105): a viral shared link
         // must not hit Postgres per open. TTLs live in web/config/app.yaml
         // (DG107) — s-maxage for the CDN, stale-while-revalidate so a stale

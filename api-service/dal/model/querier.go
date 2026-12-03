@@ -34,6 +34,7 @@ type Querier interface {
 	GetCafesDataVersion(ctx context.Context) (string, error)
 	GetCheckInCafeID(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
 	GetCheckInLikesCount(ctx context.Context, id pgtype.UUID) (int32, error)
+	GetCheckInOwner(ctx context.Context, id pgtype.UUID) (GetCheckInOwnerRow, error)
 	GetLastCheckInForCafe(ctx context.Context, arg GetLastCheckInForCafeParams) (GetLastCheckInForCafeRow, error)
 	GetNavigationOutcome(ctx context.Context, arg GetNavigationOutcomeParams) (pgtype.Text, error)
 	GetProfileByID(ctx context.Context, arg GetProfileByIDParams) (GetProfileByIDRow, error)
@@ -78,7 +79,7 @@ type Querier interface {
 	TombstoneUserCheckIns(ctx context.Context, userID pgtype.UUID) ([][]byte, error)
 	TransferCafeOwnership(ctx context.Context, arg TransferCafeOwnershipParams) error
 	TransferUserCafesToService(ctx context.Context, arg TransferUserCafesToServiceParams) (int64, error)
-	UpdateCafeVisibility(ctx context.Context, arg UpdateCafeVisibilityParams) error
+	UpdateCafeVisibility(ctx context.Context, arg UpdateCafeVisibilityParams) (int64, error)
 	UpdateCafeWorkStats(ctx context.Context, arg UpdateCafeWorkStatsParams) error
 	UpdateProfileIdentity(ctx context.Context, arg UpdateProfileIdentityParams) (UpdateProfileIdentityRow, error)
 }

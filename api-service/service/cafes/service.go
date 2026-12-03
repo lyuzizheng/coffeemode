@@ -191,8 +191,12 @@ func (s *serviceImpl) SetVisibility(
 	}
 
 	if row.Visibility != visibility {
-		if err := s.repo.UpdateCafeVisibility(ctx, cafeID, visibility); err != nil {
+		affected, err := s.repo.UpdateCafeVisibility(ctx, cafeID, userID, visibility)
+		if err != nil {
 			return nil, err
+		}
+		if affected == 0 {
+			return nil, s.visibilityConflictError(ctx, cafeID)
 		}
 	}
 	return &dto.SetCafeVisibilityResponse{
@@ -200,6 +204,17 @@ func (s *serviceImpl) SetVisibility(
 		ID:         cafeID,
 		Visibility: visibility,
 	}, nil
+}
+
+func (s *serviceImpl) visibilityConflictError(ctx context.Context, cafeID string) error {
+	latest, stillFound, err := s.repo.GetCafeVisibilityRow(ctx, cafeID)
+	if err != nil {
+		return err
+	}
+	if !stillFound || latest.DeletedAt != nil {
+		return errs.NewNotFoundError("cafe")
+	}
+	return errs.New(errs.CodeForbidden, "only creator can change cafe visibility")
 }
 
 func (s *serviceImpl) ListSitemap(ctx context.Context) (*dto.CafeSitemapResponse, error) {

@@ -133,7 +133,7 @@ export async function apiFetch<T>(
     method: options?.method ?? "GET",
     headers: buildForwardHeaders(options),
     cache: options?.cache ?? "no-store",
-    signal: options?.signal,
+    signal: options?.signal ?? AbortSignal.timeout(5000),
   });
 
   const setCookies = readSetCookies(response.headers);

@@ -81,6 +81,46 @@ func TestRateLimiterLRUAndMultiWindow(t *testing.T) {
 		assert.False(t, denied.Allowed)
 		assert.Equal(t, 60, denied.RetryAfter)
 	})
+
+	t.Run("denied short window does not burn longer window quota", func(t *testing.T) {
+		t.Parallel()
+		now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+		rl := middleware.NewRateLimiter(1000, 100)
+		rl.SetClock(func() time.Time { return now })
+
+		windows := []config.RateLimitWindow{
+			{WindowMs: 10000, MaxRequests: 1},
+			{WindowMs: 60000, MaxRequests: 3},
+		}
+		client := middleware.ClientIdentity{ID: "anon:noburn", IP: "203.0.113.9"}
+
+		// First request consumes 1 token from both windows (short: 0 left, long: 2 left).
+		first := rl.CheckMultiWindow(context.Background(), "search", client, windows, "GET /api/search")
+		assert.True(t, first.Allowed)
+		assert.Equal(t, 0, first.Remaining)
+
+		// Next 5 requests are denied by the short window; they must NOT decrement the long window!
+		for range 5 {
+			denied := rl.CheckMultiWindow(context.Background(), "search", client, windows, "GET /api/search")
+			assert.False(t, denied.Allowed)
+			assert.Equal(t, 10, denied.RetryAfter)
+		}
+
+		// After the short window expires (11s), the long window must still have 2 tokens left.
+		now = now.Add(11 * time.Second)
+		afterShortReset := rl.CheckMultiWindow(context.Background(), "search", client, windows, "GET /api/search")
+		assert.True(t, afterShortReset.Allowed)
+
+		// After another short window reset (22s), the 3rd and final long-window token is still available.
+		now = now.Add(11 * time.Second)
+		thirdAllowed := rl.CheckMultiWindow(context.Background(), "search", client, windows, "GET /api/search")
+		assert.True(t, thirdAllowed.Allowed)
+
+		// Now the long window is exhausted; after short reset (33s), long window denies.
+		now = now.Add(11 * time.Second)
+		longDenied := rl.CheckMultiWindow(context.Background(), "search", client, windows, "GET /api/search")
+		assert.False(t, longDenied.Allowed)
+	})
 }
 
 func TestRateLimitMiddleware(t *testing.T) {

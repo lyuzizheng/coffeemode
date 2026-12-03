@@ -195,6 +195,24 @@ func ExpireSessionCookies(c *app.RequestContext) {
 	}
 }
 
+// RefreshSessionCookie emits a refreshed Set-Cookie header for the presented session
+// cookie after a sliding 24h expiry extension, keeping HttpOnly/SameSite/Secure intact.
+func RefreshSessionCookie(c *app.RequestContext, cookieName, cookieValue string) {
+	if c == nil || cookieName == "" || cookieValue == "" {
+		return
+	}
+	cookie := &http.Cookie{
+		Name:     cookieName,
+		Value:    cookieValue,
+		Path:     "/",
+		MaxAge:   int(serviceauth.SessionExpiresIn.Seconds()),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   strings.HasPrefix(cookieName, "__Secure-") || isRequestHTTPS(c),
+	}
+	c.Response.Header.Add("Set-Cookie", cookie.String())
+}
+
 func isSessionCookieName(name string) bool {
 	return name == SessionCookieName || name == SecureSessionCookieName || name == ViewerCookieName
 }

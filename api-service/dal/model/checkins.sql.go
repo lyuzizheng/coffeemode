@@ -51,6 +51,24 @@ func (q *Queries) GetCheckInLikesCount(ctx context.Context, id pgtype.UUID) (int
 	return likes_count, err
 }
 
+const getCheckInOwner = `-- name: GetCheckInOwner :one
+SELECT user_id, deleted_at
+FROM checkins
+WHERE id = $1
+`
+
+type GetCheckInOwnerRow struct {
+	UserID    pgtype.UUID        `json:"user_id"`
+	DeletedAt pgtype.Timestamptz `json:"deleted_at"`
+}
+
+func (q *Queries) GetCheckInOwner(ctx context.Context, id pgtype.UUID) (GetCheckInOwnerRow, error) {
+	row := q.db.QueryRow(ctx, getCheckInOwner, id)
+	var i GetCheckInOwnerRow
+	err := row.Scan(&i.UserID, &i.DeletedAt)
+	return i, err
+}
+
 const getLastCheckInForCafe = `-- name: GetLastCheckInForCafe :one
 SELECT id,
        scores,

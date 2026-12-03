@@ -10,14 +10,17 @@ import (
 
 // AuthContext holds the authenticated caller identity resolved by auth middleware.
 type AuthContext struct {
-	UserID    string
-	Email     string
-	Name      string
-	Image     string
-	SessionID string
-	Role      string
-	Roles     []string
-	IsAPIKey  bool
+	UserID           string
+	Email            string
+	Name             string
+	Image            string
+	SessionID        string
+	Role             string
+	Roles            []string
+	IsAPIKey         bool
+	SessionRefreshed bool
+	CookieName       string
+	CookieValue      string
 }
 
 // Typed private context keys for context.Context (never raw strings).

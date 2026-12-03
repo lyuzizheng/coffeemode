@@ -81,6 +81,22 @@ func (r *repo) GetCheckInCafeID(ctx context.Context, checkinID string) (string, 
 	return dbutil.UUIDString(res), true, nil
 }
 
+func (r *repo) GetCheckInOwner(ctx context.Context, checkinID string) (*CheckInOwnerRow, bool, error) {
+	pgID, ok := dbutil.ParsePgUUID(checkinID)
+	if !ok {
+		return nil, false, ErrInvalidID
+	}
+	row, err := r.q.GetCheckInOwner(ctx, pgID)
+	res, found, wrapErr := dbutil.WrapNotFound(ctx, "checkins.GetCheckInOwner", row, err)
+	if wrapErr != nil || !found {
+		return nil, false, wrapErr
+	}
+	return &CheckInOwnerRow{
+		UserID:    dbutil.UUIDString(res.UserID),
+		DeletedAt: dbutil.TimestamptzPtr(res.DeletedAt),
+	}, true, nil
+}
+
 func (r *repo) LockCafeForUpdate(ctx context.Context, cafeID string) error {
 	pgID, ok := dbutil.ParsePgUUID(cafeID)
 	if !ok {

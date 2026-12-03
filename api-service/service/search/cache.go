@@ -1,6 +1,7 @@
 package search
 
 import (
+	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 const openNowBucketMs = 60_000
 
 type cacheEntry struct {
+	key        string
 	expiresAt  time.Time
 	version    string
 	searchMode string
@@ -24,14 +26,15 @@ type cacheEntry struct {
 // MemoryCache is the bounded, version-validated in-memory cache for GET /api/search (DG137-C).
 type MemoryCache struct {
 	mu      sync.Mutex
-	entries map[string]cacheEntry
-	order   []string
+	entries map[string]*list.Element
+	lru     *list.List
 }
 
 // NewMemoryCache constructs a new empty MemoryCache.
 func NewMemoryCache() *MemoryCache {
 	return &MemoryCache{
-		entries: make(map[string]cacheEntry),
+		entries: make(map[string]*list.Element),
+		lru:     list.New(),
 	}
 }
 
@@ -98,19 +101,23 @@ func (c *MemoryCache) Get(key, currentVersion string, now time.Time) (*dto.Searc
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	entry, ok := c.entries[key]
+	elem, ok := c.entries[key]
 	if !ok {
 		return nil, "", false
 	}
-	if !entry.expiresAt.After(now) || entry.version != currentVersion {
+	entry, ok := elem.Value.(*cacheEntry)
+	if !ok || !entry.expiresAt.After(now) || entry.version != currentVersion {
+		c.lru.Remove(elem)
 		delete(c.entries, key)
 		return nil, "", false
 	}
 	var cloned dto.SearchResponse
 	if err := util.Unmarshal(entry.payload, &cloned); err != nil {
+		c.lru.Remove(elem)
 		delete(c.entries, key)
 		return nil, "", false
 	}
+	c.lru.MoveToFront(elem)
 	if cloned.Results == nil {
 		cloned.Results = []dto.SearchResultItem{}
 	}
@@ -139,41 +146,48 @@ func (c *MemoryCache) Set(key, version, searchMode string, resp *dto.SearchRespo
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if len(c.entries) >= maxEntries {
-		c.evictLocked(now, maxEntries)
-	}
-	if _, exists := c.entries[key]; !exists {
-		c.order = append(c.order, key)
-	}
-	c.entries[key] = cacheEntry{
+	entry := &cacheEntry{
+		key:        key,
 		expiresAt:  now.Add(time.Duration(ttlSec) * time.Second),
 		version:    version,
 		searchMode: searchMode,
 		payload:    payload,
 	}
+	if elem, exists := c.entries[key]; exists {
+		elem.Value = entry
+		c.lru.MoveToFront(elem)
+		return
+	}
+	if len(c.entries) >= maxEntries {
+		c.evictLocked(now, maxEntries)
+	}
+	c.entries[key] = c.lru.PushFront(entry)
 }
 
 func (c *MemoryCache) evictLocked(now time.Time, maxEntries int) {
 	// Drop expired entries first.
-	kept := c.order[:0]
-	for _, k := range c.order {
-		e, ok := c.entries[k]
-		if !ok {
-			continue
+	for elem := c.lru.Back(); elem != nil; {
+		prev := elem.Prev()
+		entry, ok := elem.Value.(*cacheEntry)
+		if !ok || !entry.expiresAt.After(now) {
+			c.lru.Remove(elem)
+			if ok {
+				delete(c.entries, entry.key)
+			}
 		}
-		if !e.expiresAt.After(now) {
-			delete(c.entries, k)
-			continue
-		}
-		kept = append(kept, k)
+		elem = prev
 	}
-	c.order = kept
 
-	// If still at capacity, evict the oldest entry.
-	for len(c.entries) >= maxEntries && len(c.order) > 0 {
-		oldest := c.order[0]
-		c.order = c.order[1:]
-		delete(c.entries, oldest)
+	// If still at capacity, evict the least-recently-used entry.
+	for len(c.entries) >= maxEntries && c.lru.Len() > 0 {
+		oldest := c.lru.Back()
+		if oldest == nil {
+			break
+		}
+		c.lru.Remove(oldest)
+		if entry, ok := oldest.Value.(*cacheEntry); ok {
+			delete(c.entries, entry.key)
+		}
 	}
 }
 
@@ -181,6 +195,6 @@ func (c *MemoryCache) evictLocked(now time.Time, maxEntries int) {
 func (c *MemoryCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries = make(map[string]cacheEntry)
-	c.order = nil
+	c.entries = make(map[string]*list.Element)
+	c.lru.Init()
 }

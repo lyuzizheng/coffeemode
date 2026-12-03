@@ -164,7 +164,7 @@ type Repository interface {
 	TransferCafeOwnership(ctx context.Context, cafeID, newOwnerID, prevOwnerID string) error
 
 	GetCafeVisibilityRow(ctx context.Context, cafeID string) (*CafeVisibilityRow, bool, error)
-	UpdateCafeVisibility(ctx context.Context, cafeID, visibility string) error
+	UpdateCafeVisibility(ctx context.Context, cafeID, userID, visibility string) (int64, error)
 }
 
 type queryRunner interface {

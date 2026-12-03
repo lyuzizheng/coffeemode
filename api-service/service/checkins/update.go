@@ -28,6 +28,12 @@ func (s *serviceImpl) Update(
 		return nil, errs.NewValidationError("invalid request")
 	}
 
+	if len(patch.AddPhotoIDs) > 0 {
+		if err := s.verifyCheckInAuthor(ctx, userID, checkinID); err != nil {
+			return nil, err
+		}
+	}
+
 	provisioned, err := s.provisionPhotos(ctx, userID, patch.AddPhotoIDs)
 	if err != nil {
 		return nil, err
@@ -48,6 +54,20 @@ func (s *serviceImpl) Update(
 		s.imagesSvc.DeleteUnreferencedPhotos(ctx, detachedPhotoIDs)
 	}
 	return &dto.CheckInMutationResponse{CafeID: cafeID}, nil
+}
+
+func (s *serviceImpl) verifyCheckInAuthor(ctx context.Context, userID, checkinID string) error {
+	owner, found, err := s.repo.GetCheckInOwner(ctx, checkinID)
+	if err != nil {
+		return err
+	}
+	if !found || owner == nil || owner.DeletedAt != nil {
+		return errs.NewNotFoundError("check-in")
+	}
+	if owner.UserID != userID {
+		return errs.New(errs.CodeForbidden, "not your check-in")
+	}
+	return nil
 }
 
 func (s *serviceImpl) updateCheckInInTx(

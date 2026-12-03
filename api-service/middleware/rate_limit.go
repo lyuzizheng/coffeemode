@@ -116,23 +116,52 @@ func (rl *RateLimiter) Check(key string, window time.Duration, maxRequests int) 
 
 	now := rl.nowFn()
 	rl.maybeCleanupLocked(now)
+	if denied, ok := rl.checkDeniedLocked(key, window, maxRequests, now); ok {
+		return denied
+	}
+	return rl.consumeLocked(key, window, maxRequests, now)
+}
 
+func (rl *RateLimiter) checkDeniedLocked(
+	key string,
+	window time.Duration,
+	maxRequests int,
+	now time.Time,
+) (RateLimitResult, bool) {
+	elem, ok := rl.entries[key]
+	if !ok {
+		return RateLimitResult{}, false
+	}
+	entry, ok := elem.Value.(*tokenBucketEntry)
+	if !ok || !now.Before(entry.resetAt) || entry.window != window || entry.maxRequests != maxRequests {
+		return RateLimitResult{}, false
+	}
+	if entry.tokens > 0 {
+		return RateLimitResult{}, false
+	}
+	rl.lru.MoveToFront(elem)
+	retryAfter := int(math.Ceil(entry.resetAt.Sub(now).Seconds()))
+	if retryAfter < 0 {
+		retryAfter = 0
+	}
+	return RateLimitResult{
+		Allowed:    false,
+		Remaining:  0,
+		ResetAt:    entry.resetAt,
+		RetryAfter: retryAfter,
+	}, true
+}
+
+func (rl *RateLimiter) consumeLocked(
+	key string,
+	window time.Duration,
+	maxRequests int,
+	now time.Time,
+) RateLimitResult {
 	if elem, ok := rl.entries[key]; ok {
 		entry, ok := elem.Value.(*tokenBucketEntry)
 		if ok && now.Before(entry.resetAt) && entry.window == window && entry.maxRequests == maxRequests {
 			rl.lru.MoveToFront(elem)
-			if entry.tokens <= 0 {
-				retryAfter := int(math.Ceil(entry.resetAt.Sub(now).Seconds()))
-				if retryAfter < 0 {
-					retryAfter = 0
-				}
-				return RateLimitResult{
-					Allowed:    false,
-					Remaining:  0,
-					ResetAt:    entry.resetAt,
-					RetryAfter: retryAfter,
-				}
-			}
 			entry.tokens--
 			return RateLimitResult{
 				Allowed:    true,
@@ -197,8 +226,9 @@ func (rl *RateLimiter) evictOldestIfFullLocked() {
 	}
 }
 
-// CheckMultiWindow evaluates every window for bucketName and client sequentially.
-// If any window denies, the longest RetryAfter wins and a structured alert log is emitted.
+// CheckMultiWindow evaluates every window for bucketName and client atomically.
+// All windows are checked before any token is consumed so 429-denied requests never
+// burn longer-window quota. If any window denies, the longest RetryAfter wins.
 func (rl *RateLimiter) CheckMultiWindow(
 	ctx context.Context,
 	bucketName string,
@@ -211,23 +241,31 @@ func (rl *RateLimiter) CheckMultiWindow(
 	var denied *RateLimitResult
 	var deniedWindow config.RateLimitWindow
 
+	rl.mu.Lock()
+	now := rl.nowFn()
+	rl.maybeCleanupLocked(now)
+
 	for _, w := range windows {
-		key := baseKey
-		if len(windows) > 1 {
-			key = baseKey + ":" + strconv.Itoa(w.WindowMs)
-		}
-		res := rl.Check(key, time.Duration(w.WindowMs)*time.Millisecond, w.MaxRequests)
-		if !res.Allowed {
+		key := windowKey(baseKey, w.WindowMs, len(windows))
+		if res, isDenied := rl.checkDeniedLocked(key, time.Duration(w.WindowMs)*time.Millisecond, w.MaxRequests, now); isDenied {
 			if denied == nil || res.RetryAfter > denied.RetryAfter {
 				cp := res
 				denied = &cp
 				deniedWindow = w
 			}
-		} else if mostConstrained == nil || res.Remaining < mostConstrained.Remaining {
-			cp := res
-			mostConstrained = &cp
 		}
 	}
+	if denied == nil {
+		for _, w := range windows {
+			key := windowKey(baseKey, w.WindowMs, len(windows))
+			res := rl.consumeLocked(key, time.Duration(w.WindowMs)*time.Millisecond, w.MaxRequests, now)
+			if mostConstrained == nil || res.Remaining < mostConstrained.Remaining {
+				cp := res
+				mostConstrained = &cp
+			}
+		}
+	}
+	rl.mu.Unlock()
 
 	if denied != nil {
 		logger.CtxWarn(ctx, "rate_limit.denied",
@@ -245,6 +283,13 @@ func (rl *RateLimiter) CheckMultiWindow(
 		return *mostConstrained
 	}
 	return RateLimitResult{Allowed: true}
+}
+
+func windowKey(baseKey string, windowMs, total int) string {
+	if total > 1 {
+		return baseKey + ":" + strconv.Itoa(windowMs)
+	}
+	return baseKey
 }
 
 // GetClientIdentity builds the rate-limit identity for a request, matching

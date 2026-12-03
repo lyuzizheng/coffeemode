@@ -66,7 +66,8 @@ func registerSystemRoutes(api *route.RouterGroup) {
 	)
 	api.DELETE(
 		"/session",
-		middleware.RateLimitMiddleware("profile-write", middleware.WithIPOnly()),
+		middleware.OriginMiddleware(),
+		middleware.RateLimitMiddleware("profile-write", middleware.WithIPOnly(), middleware.WithBypassUnknownClients()),
 		handlercore.WrapCustomHandler(handlersystem.DeleteSession),
 	)
 }
@@ -152,7 +153,7 @@ func registerCafesRoutes(api *route.RouterGroup) {
 	// Static /sitemap must be registered before /:id so Hertz does not match "sitemap" as :id.
 	cafes.GET(
 		"/sitemap",
-		middleware.RateLimitMiddleware("cafes-read", middleware.WithIPOnly()),
+		middleware.RateLimitMiddleware("cafes-read", middleware.WithIPOnly(), middleware.WithBypassUnknownClients()),
 		handlercore.WrapCustomHandler(handlercafes.Sitemap),
 	)
 	cafes.GET(

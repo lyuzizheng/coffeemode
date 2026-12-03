@@ -2,10 +2,15 @@ package profile
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"coffeemode-api/dal/model"
 	"coffeemode-api/util/dbutil"
 )
+
+// ErrInvalidServiceAccountID indicates a non-UUID service account ID was provided.
+var ErrInvalidServiceAccountID = errors.New("invalid service_account_id")
 
 func (r *repo) AcquireAccountWriteLock(ctx context.Context, userID string) error {
 	return dbutil.Wrap(ctx, "dal.profile.AcquireAccountWriteLock", r.q.AcquireAccountWriteLock(ctx, userID))
@@ -58,7 +63,7 @@ func (r *repo) TransferUserCafesToService(ctx context.Context, userID, serviceAc
 	}
 	sID, ok := dbutil.ParsePgUUID(serviceAccountID)
 	if !ok {
-		return 0, nil
+		return 0, fmt.Errorf("dal.profile.TransferUserCafesToService: %w %q", ErrInvalidServiceAccountID, serviceAccountID)
 	}
 	n, err := r.q.TransferUserCafesToService(ctx, model.TransferUserCafesToServiceParams{
 		ServiceAccountID: sID,

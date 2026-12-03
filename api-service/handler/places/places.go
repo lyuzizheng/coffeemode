@@ -136,10 +136,7 @@ func Resolve(ctx context.Context, c *app.RequestContext, _ *EmptyRequest) (*dto.
 	turnstileToken := stringField(bodyMap, "cf-turnstile-response")
 	mapsShareURL := stringField(bodyMap, "maps_share_url")
 
-	remoteIP := ""
-	if xff := strings.TrimSpace(string(c.GetHeader("x-forwarded-for"))); xff != "" {
-		remoteIP = strings.TrimSpace(strings.Split(xff, ",")[0])
-	}
+	remoteIP := strings.TrimSpace(string(c.GetHeader("cf-connecting-ip")))
 
 	return svc.Resolve(ctx, serviceplaces.ResolveRequest{
 		MapsShareURL:   mapsShareURL,

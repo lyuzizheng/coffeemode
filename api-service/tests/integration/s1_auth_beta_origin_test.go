@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"coffeemode-api/dto"
 )
@@ -264,6 +265,44 @@ health:
 		RequireErrorEnvelope(t, resp, body, http.StatusTooManyRequests, "rate_limited")
 		if ra := resp.Header.Get("Retry-After"); ra == "" {
 			t.Fatalf("expected Retry-After header on 429 response")
+		}
+	})
+
+	t.Run("sliding_24h_session_refresh_emits_set_cookie_on_get_session", func(t *testing.T) {
+		h, err := NewHarness()
+		if err != nil {
+			t.Fatalf("NewHarness: %v", err)
+		}
+		t.Cleanup(h.Close)
+
+		ctx := t.Context()
+		if err := h.MustTruncateAll(ctx); err != nil {
+			t.Fatalf("MustTruncateAll: %v", err)
+		}
+
+		user, err := h.SeedUserSession(ctx, "refresh@example.com", "Refresh User", true)
+		if err != nil {
+			t.Fatalf("SeedUserSession: %v", err)
+		}
+
+		// Backdate updated_at by 25h so sliding 24h refresh triggers on next read.
+		if _, err := h.DB.ExecContext(
+			ctx,
+			`UPDATE auth_session SET updated_at = $1 WHERE token = $2`,
+			time.Now().UTC().Add(-25*time.Hour),
+			user.SessionToken,
+		); err != nil {
+			t.Fatalf("backdate auth_session.updated_at: %v", err)
+		}
+
+		resp, body := h.DoWithCookie(t, http.MethodGet, "/api/session", user.CookieHeader, nil, nil)
+		RequireStatus(t, resp, body, http.StatusOK)
+
+		setCookies := strings.Join(resp.Header.Values("Set-Cookie"), "\n")
+		if !strings.Contains(setCookies, "cm_auth.session_token="+user.SessionToken) ||
+			!strings.Contains(setCookies, "Max-Age=604800") ||
+			!strings.Contains(setCookies, "HttpOnly") {
+			t.Fatalf("expected refreshed Set-Cookie on GET /api/session, got %q", setCookies)
 		}
 	})
 }

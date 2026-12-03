@@ -34,7 +34,8 @@ SELECT
   identity_consented_at,
   public_handle_changed_at
 FROM profiles
-WHERE id = sqlc.arg(id)::uuid;
+WHERE id = sqlc.arg(id)::uuid
+FOR UPDATE;
 
 -- name: IsPublicHandleTakenByOther :one
 SELECT id

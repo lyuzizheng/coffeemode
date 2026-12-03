@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"time"
 
@@ -83,21 +84,62 @@ func isOriginAllowed(origin string, allowed []string) bool {
 		if origin == pattern {
 			return true
 		}
-		if strings.Contains(pattern, "*.") {
-			parts := strings.SplitN(pattern, "*.", 2)
-			if len(parts) == 2 {
-				prefix := parts[0]
-				dotSuffix := "." + parts[1]
-				if strings.HasPrefix(origin, prefix) && strings.HasSuffix(origin, dotSuffix) {
-					sub := strings.TrimSuffix(strings.TrimPrefix(origin, prefix), dotSuffix)
-					if len(sub) > 0 {
-						return true
-					}
-				}
-			}
+		if strings.Contains(pattern, "*.") && matchWildcardOrigin(origin, pattern) {
+			return true
 		}
 	}
 	return false
+}
+
+func matchWildcardOrigin(origin, pattern string) bool {
+	if strings.ContainsAny(origin, "?#") {
+		return false
+	}
+	parts := strings.SplitN(pattern, "*.", 2)
+	if len(parts) != 2 || !strings.HasSuffix(parts[0], "://") || parts[1] == "" {
+		return false
+	}
+	expectedScheme := strings.TrimSuffix(parts[0], "://")
+	expectedSuffix := "." + strings.ToLower(parts[1])
+
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.User != nil {
+		return false
+	}
+	if parsed.Scheme != expectedScheme {
+		return false
+	}
+	if parsed.Path != "" && parsed.Path != "/" {
+		return false
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return false
+	}
+
+	host := strings.ToLower(parsed.Host)
+	if !strings.HasSuffix(host, expectedSuffix) {
+		return false
+	}
+	sub := strings.TrimSuffix(host, expectedSuffix)
+	return isValidSubdomain(sub)
+}
+
+func isValidSubdomain(sub string) bool {
+	if sub == "" {
+		return false
+	}
+	for _, label := range strings.Split(sub, ".") {
+		if label == "" || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // CORSConfig returns the Hertz CORS middleware configured for the current environment.

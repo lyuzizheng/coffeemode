@@ -130,6 +130,7 @@ SELECT
   public_handle_changed_at
 FROM profiles
 WHERE id = $1::uuid
+FOR UPDATE
 `
 
 type GetProfileIdentityRow struct {

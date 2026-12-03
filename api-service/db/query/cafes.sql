@@ -37,11 +37,13 @@ SELECT id, created_by, visibility, deleted_at
 FROM cafes
 WHERE id = $1;
 
--- name: UpdateCafeVisibility :exec
+-- name: UpdateCafeVisibility :execrows
 UPDATE cafes
 SET visibility = $2,
     updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+  AND created_by = $3
+  AND deleted_at IS NULL;
 
 -- name: InsertFirstCheckin :one
 INSERT INTO checkins (cafe_id, user_id, is_creation, scores, max_stay, note, photos, visited_at)

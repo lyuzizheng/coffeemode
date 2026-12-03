@@ -59,6 +59,8 @@ func Session(ctx context.Context, c *app.RequestContext, _ *EmptyRequest) (*dto.
 	c.Header("Vary", "Cookie")
 	if resp.BetaReason == dto.BetaReasonNotAllowlisted {
 		middleware.ExpireSessionCookies(c)
+	} else if authCtx != nil && authCtx.SessionRefreshed {
+		middleware.RefreshSessionCookie(c, authCtx.CookieName, authCtx.CookieValue)
 	}
 	return resp, nil
 }

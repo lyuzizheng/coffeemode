@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/spf13/viper"
 
 	"coffeemode-api/common/logger"
@@ -20,6 +21,8 @@ var (
 	ErrInvalidEnvironment = errors.New("invalid environment")
 	// ErrInvalidBetaMode indicates an unsupported BETA_MODE value.
 	ErrInvalidBetaMode = errors.New("invalid BETA_MODE")
+	// ErrInvalidServiceAccountID indicates SERVICE_ACCOUNT_ID is not a valid UUID.
+	ErrInvalidServiceAccountID = errors.New("invalid SERVICE_ACCOUNT_ID")
 )
 
 const (
@@ -130,6 +133,11 @@ func (c *Config) Validate() error {
 
 	if _, _, err := ParseBetaMode(c.BetaMode); err != nil {
 		return err
+	}
+	if trimmed := strings.TrimSpace(c.ServiceAccountID); trimmed != "" {
+		if _, err := uuid.Parse(trimmed); err != nil {
+			return fmt.Errorf("%w: %q (must be a valid UUID)", ErrInvalidServiceAccountID, c.ServiceAccountID)
+		}
 	}
 	return nil
 }

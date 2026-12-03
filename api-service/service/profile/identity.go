@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"coffeemode-api/common/errs"
+	"coffeemode-api/common/logger"
 	"coffeemode-api/config"
 	dalprofile "coffeemode-api/dal/profile"
 	"coffeemode-api/dto"
@@ -116,37 +117,13 @@ func (s *serviceImpl) UpdateIdentity(
 		return nil, errs.New(errs.CodeProfileNotFound, "")
 	}
 
-	current, found, err := s.repo.GetProfileIdentity(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	if !found || current == nil {
-		return nil, errs.New(errs.CodeProfileNotFound, "")
-	}
-
-	userHandle, hasUserHandle, err := s.validateIdentityHandleEdit(ctx, userID, current, input.PublicHandle)
-	if err != nil {
-		return nil, err
-	}
-	var userProvided *string
-	if hasUserHandle {
-		userProvided = &userHandle
-	}
-
 	for attempt := 0; attempt < identityUpdateMaxAttempts; attempt++ {
-		params, prepErr := s.prepareIdentityUpdate(ctx, userID, current, input.ShowPublicIdentity, userProvided)
-		if prepErr != nil {
-			return nil, prepErr
+		updated, retry, err := s.updateIdentityAttempt(ctx, userID, input)
+		if err != nil {
+			return nil, err
 		}
-		updated, updErr := s.repo.UpdateProfileIdentity(ctx, params)
-		if updErr != nil {
-			if errors.Is(updErr, dalprofile.ErrUniqueViolation) {
-				if userProvided != nil {
-					return nil, errs.New(errs.CodeHandleTaken, "")
-				}
-				continue
-			}
-			return nil, updErr
+		if retry {
+			continue
 		}
 		return toIdentityResponse(updated), nil
 	}
@@ -154,8 +131,61 @@ func (s *serviceImpl) UpdateIdentity(
 	return nil, errs.ErrInternal
 }
 
+func (s *serviceImpl) updateIdentityAttempt(
+	ctx context.Context,
+	userID string,
+	input IdentityInput,
+) (*dalprofile.IdentityRow, bool, error) {
+	tx, err := s.repo.BeginTx(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	}()
+	txRepo := s.repo.WithTx(tx)
+
+	current, found, err := txRepo.GetProfileIdentity(ctx, userID)
+	if err != nil {
+		return nil, false, err
+	}
+	if !found || current == nil {
+		return nil, false, errs.New(errs.CodeProfileNotFound, "")
+	}
+
+	userHandle, hasUserHandle, err := s.validateIdentityHandleEdit(ctx, txRepo, userID, current, input.PublicHandle)
+	if err != nil {
+		return nil, false, err
+	}
+	var userProvided *string
+	if hasUserHandle {
+		userProvided = &userHandle
+	}
+
+	params, prepErr := s.prepareIdentityUpdate(ctx, txRepo, userID, current, input.ShowPublicIdentity, userProvided)
+	if prepErr != nil {
+		return nil, false, prepErr
+	}
+	updated, updErr := txRepo.UpdateProfileIdentity(ctx, params)
+	if updErr != nil {
+		if errors.Is(updErr, dalprofile.ErrUniqueViolation) {
+			if userProvided != nil {
+				return nil, false, errs.New(errs.CodeHandleTaken, "")
+			}
+			return nil, true, nil
+		}
+		return nil, false, updErr
+	}
+	if err := tx.Commit(ctx); err != nil {
+		logger.CtxErrorf(ctx, "[profile.UpdateIdentity] commit failed: %v", err)
+		return nil, false, errs.ErrDatabase
+	}
+	return updated, false, nil
+}
+
 func (s *serviceImpl) validateIdentityHandleEdit(
 	ctx context.Context,
+	repo dalprofile.Repository,
 	userID string,
 	current *dalprofile.IdentityRow,
 	rawHandle *string,
@@ -172,7 +202,7 @@ func (s *serviceImpl) validateIdentityHandleEdit(
 		if !CanChangeHandle(current.PublicHandleChangedAt, s.nowFn()) {
 			return "", false, errs.New(errs.CodeHandleChangeTooSoon, "")
 		}
-		taken, err := s.repo.IsPublicHandleTakenByOther(ctx, trimmed, userID)
+		taken, err := repo.IsPublicHandleTakenByOther(ctx, trimmed, userID)
 		if err != nil {
 			return "", false, err
 		}
@@ -185,6 +215,7 @@ func (s *serviceImpl) validateIdentityHandleEdit(
 
 func (s *serviceImpl) prepareIdentityUpdate(
 	ctx context.Context,
+	repo dalprofile.Repository,
 	userID string,
 	current *dalprofile.IdentityRow,
 	showPublic bool,
@@ -203,7 +234,7 @@ func (s *serviceImpl) prepareIdentityUpdate(
 				newChangedAt = &now
 			}
 		} else if newHandle == nil {
-			generated, err := GeneratePublicHandle(ctx, current.DisplayName, s.repo.IsPublicHandleTaken)
+			generated, err := GeneratePublicHandle(ctx, current.DisplayName, repo.IsPublicHandleTaken)
 			if err != nil {
 				return dalprofile.UpdateIdentityParams{}, err
 			}

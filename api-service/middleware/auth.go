@@ -23,16 +23,26 @@ const (
 	ViewerCookieName = "cm_viewer"
 )
 
+// ExtractSessionCookieWithName reads Better Auth's session cookie name and value from the request,
+// checking __Secure-cm_auth.session_token first and falling back to cm_auth.session_token.
+func ExtractSessionCookieWithName(c *app.RequestContext) (string, string) {
+	if c == nil {
+		return "", ""
+	}
+	if raw := strings.TrimSpace(string(c.Cookie(SecureSessionCookieName))); raw != "" {
+		return SecureSessionCookieName, raw
+	}
+	if raw := strings.TrimSpace(string(c.Cookie(SessionCookieName))); raw != "" {
+		return SessionCookieName, raw
+	}
+	return "", ""
+}
+
 // ExtractSessionCookie reads Better Auth's session cookie value from the request,
 // checking __Secure-cm_auth.session_token first and falling back to cm_auth.session_token.
 func ExtractSessionCookie(c *app.RequestContext) string {
-	if c == nil {
-		return ""
-	}
-	if raw := strings.TrimSpace(string(c.Cookie(SecureSessionCookieName))); raw != "" {
-		return raw
-	}
-	return strings.TrimSpace(string(c.Cookie(SessionCookieName)))
+	_, raw := ExtractSessionCookieWithName(c)
+	return raw
 }
 
 // AuthMiddleware verifies the Better Auth session cookie via the default auth service.
@@ -55,7 +65,7 @@ func NewAuthMiddleware(svc serviceauth.Service) app.HandlerFunc {
 			return
 		}
 
-		rawToken := ExtractSessionCookie(c)
+		cookieName, rawToken := ExtractSessionCookieWithName(c)
 		if rawToken == "" {
 			response.WriteError(ctx, c, errs.New(errs.CodeUnauthorized, ""))
 			c.Abort()
@@ -77,6 +87,8 @@ func NewAuthMiddleware(svc serviceauth.Service) app.HandlerFunc {
 			return
 		}
 
+		authCtx.CookieName = cookieName
+		authCtx.CookieValue = rawToken
 		util.CtxSetAuthContext(c, authCtx)
 		ctx = util.WithAuthContext(ctx, authCtx)
 		c.Next(ctx)
@@ -103,7 +115,7 @@ func NewOptionalAuthMiddleware(svc serviceauth.Service) app.HandlerFunc {
 			return
 		}
 
-		rawToken := ExtractSessionCookie(c)
+		cookieName, rawToken := ExtractSessionCookieWithName(c)
 		if rawToken == "" {
 			c.Next(ctx)
 			return
@@ -118,6 +130,8 @@ func NewOptionalAuthMiddleware(svc serviceauth.Service) app.HandlerFunc {
 			return
 		}
 		if authCtx != nil && authCtx.UserID != "" {
+			authCtx.CookieName = cookieName
+			authCtx.CookieValue = rawToken
 			util.CtxSetAuthContext(c, authCtx)
 			ctx = util.WithAuthContext(ctx, authCtx)
 		}

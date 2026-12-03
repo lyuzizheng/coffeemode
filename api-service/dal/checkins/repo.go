@@ -59,6 +59,12 @@ type LockedCheckInRow struct {
 	DeletedAt *time.Time
 }
 
+// CheckInOwnerRow holds minimal ownership/tombstone fields for pre-mutation checks.
+type CheckInOwnerRow struct {
+	UserID    string
+	DeletedAt *time.Time
+}
+
 // UpdateCheckInFieldsParams holds selective column updates for PATCH /api/checkins/:id.
 type UpdateCheckInFieldsParams struct {
 	SetScores  bool
@@ -137,6 +143,7 @@ type Repository interface {
 	GetLastCheckInForCafe(ctx context.Context, userID, cafeID string) (*LastCheckInRow, bool, error)
 
 	GetCheckInCafeID(ctx context.Context, checkinID string) (string, bool, error)
+	GetCheckInOwner(ctx context.Context, checkinID string) (*CheckInOwnerRow, bool, error)
 	LockCafeForUpdate(ctx context.Context, cafeID string) error
 	LockCheckInForUpdate(ctx context.Context, checkinID string) (*LockedCheckInRow, bool, error)
 	UpdateCheckInFields(ctx context.Context, checkinID string, params UpdateCheckInFieldsParams) error

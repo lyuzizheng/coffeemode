@@ -342,19 +342,25 @@ func (q *Queries) TransferCafeOwnership(ctx context.Context, arg TransferCafeOwn
 	return err
 }
 
-const updateCafeVisibility = `-- name: UpdateCafeVisibility :exec
+const updateCafeVisibility = `-- name: UpdateCafeVisibility :execrows
 UPDATE cafes
 SET visibility = $2,
     updated_at = now()
 WHERE id = $1
+  AND created_by = $3
+  AND deleted_at IS NULL
 `
 
 type UpdateCafeVisibilityParams struct {
 	ID         pgtype.UUID `json:"id"`
 	Visibility string      `json:"visibility"`
+	CreatedBy  pgtype.UUID `json:"created_by"`
 }
 
-func (q *Queries) UpdateCafeVisibility(ctx context.Context, arg UpdateCafeVisibilityParams) error {
-	_, err := q.db.Exec(ctx, updateCafeVisibility, arg.ID, arg.Visibility)
-	return err
+func (q *Queries) UpdateCafeVisibility(ctx context.Context, arg UpdateCafeVisibilityParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateCafeVisibility, arg.ID, arg.Visibility, arg.CreatedBy)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

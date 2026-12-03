@@ -153,7 +153,7 @@ func (s *serviceImpl) provisionOne(
 
 	processed, err := s.processor.ProcessImage(ctx, imageUUID, processURLs)
 	if err != nil {
-		return ProvisionedPhoto{}, err
+		return ProvisionedPhoto{}, mapProcessorError(err)
 	}
 
 	return ProvisionedPhoto{
@@ -192,4 +192,20 @@ func (s *serviceImpl) compensateProvisionedPhotos(ctx context.Context, userID st
 	}
 	orphans = subtractSet(orphans, referenced)
 	s.deleteVariantsBestEffort(ctx, "provision-photos compensate", orphans)
+}
+
+func mapProcessorError(err error) error {
+	if errs.APIErrorOf(err) != nil {
+		return err
+	}
+	switch {
+	case errors.Is(err, ErrDecodeFailed):
+		return errs.New(errs.CodeInvalidPhotos, "one or more photos are invalid")
+	case errors.Is(err, ErrDownloadCapExceeded):
+		return errs.New(errs.CodeSizeExceeded, "photo exceeds maximum allowed size")
+	case errors.Is(err, ErrDownloadFailed), errors.Is(err, ErrUploadFailed), errors.Is(err, ErrEncodeFailed):
+		return errs.New(errs.CodeImageServiceError, "image processing failed")
+	default:
+		return errs.ErrInternal
+	}
 }

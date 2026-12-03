@@ -125,12 +125,17 @@ async function handleProxy(request: NextRequest): Promise<ProxyOutcome> {
   // status other than 200/304 (deploy/dokploy/cache-rules.json
   // status_code_ttl, derived from seo.shellCache).
 
-  // BRAWUKA-184: a response carrying a refreshed session (Set-Cookie) MUST
-  // NOT sit in shared cache — otherwise one user's session cookie is served
-  // cross-user. Anonymous pass-through (no Set-Cookie) keeps the static
-  // public header; `cm_auth.` request cookies without a refresh are handled by
-  // the edge bypass rule (deploy/dokploy/cache-rules.json).
-  if (sessionRefreshed) {
+  // BRAWUKA-184: any response carrying Set-Cookie (upstream session refresh or
+  // local cm_viewer / dead-cookie writes) MUST NOT sit in shared cache —
+  // otherwise one user's cookie is served cross-user. Anonymous pass-through
+  // (no Set-Cookie) keeps the static public header; `cm_auth.` request cookies
+  // without a refresh are handled by the edge bypass rule
+  // (deploy/dokploy/cache-rules.json).
+  const hasSetCookie =
+    typeof response.headers.getSetCookie === "function"
+      ? response.headers.getSetCookie().length > 0
+      : response.headers.has("set-cookie");
+  if (sessionRefreshed || hasSetCookie) {
     response.headers.set("Cache-Control", CAFE_SHELL_BYPASS_CACHE_CONTROL);
   }
 
@@ -199,6 +204,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/|serwist/|icons/|fonts/|manifest\\.webmanifest|favicon\\.ico|api/auth(?:/.*)?|api/health(?:/.*)?|api/heartbeat(?:/.*)?|api/config(?:/.*)?).*)",
+    "/((?!_next/|serwist/|icons/|fonts/|manifest\\.webmanifest|favicon\\.ico|api(?:/.*)?).*)",
   ],
 };

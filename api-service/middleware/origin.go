@@ -27,7 +27,14 @@ func OriginMiddleware() app.HandlerFunc {
 		siteURL := ""
 		var allowedHosts []string
 		if config.AppConfig != nil {
-			siteURL = config.AppConfig.SiteURL
+			// In non-production with no explicit ALLOWED_HOSTS and only the default
+			// localhost SiteURL, leave allowedHosts empty so ephemeral localhost /
+			// 127.0.0.1 ports (dev/E2E) are permitted while non-local origins still 403.
+			if config.AppConfig.IsProduction() ||
+				len(config.AppConfig.AllowedHosts) > 0 ||
+				parseOriginHost(config.AppConfig.SiteURL) != "localhost:3000" {
+				siteURL = config.AppConfig.SiteURL
+			}
 			allowedHosts = config.AppConfig.AllowedHosts
 		}
 		if !isMutatingMethod(string(c.Method())) {

@@ -39,6 +39,10 @@ export const dynamic = "force-dynamic";
 const loadCafe = cache(async (id: string): Promise<PublicCafeDetail | null> => {
   if (!isValidUUID(id)) return null;
   const res = await fetchPublicCafe(id, { requestHeaders: await headers() });
+  if (res.status === 404) return null;
+  if (res.status === 0 || res.status === 429 || res.status >= 500) {
+    throw new Error(`Failed to load cafe ${id}: api-service returned status ${res.status}`);
+  }
   if (!res.ok || !res.data) return null;
   return res.data;
 });

@@ -90,7 +90,10 @@ export async function betaPageGate(
     input.scope === "rewrite" ? betaRewrite(request, true, input.carry) : input.carry;
   // Automatic sign-out (BRAWUKA-970): the refused session ends with this
   // response — no manual sign-out button is required to leave the account.
+  // Stamp private, no-store on both rewrite and signout branches so Set-Cookie
+  // expiry headers can never sit in a shared cache.
   expireSessionCookies(request, response);
+  response.headers.set("Cache-Control", "private, no-store");
   return response;
 }
 

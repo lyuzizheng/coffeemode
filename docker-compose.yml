@@ -188,11 +188,18 @@ services:
       ENVIRONMENT: development
       SERVER_PORT: ":8080"
       DATABASE_URL: postgres://coffeemode:coffeemode@postgres:5432/coffeemode?sslmode=disable
+      BETA_MODE: "0"
+      ALLOWED_HOSTS: "localhost:3000,127.0.0.1:3000"
+      AUTH_SERVICE_URL: http://host.docker.internal:3001
+      APP_CONFIG_PATH: /app/config/app.yaml
+      RATE_LIMITS_CONFIG_PATH: /app/config/rate-limits.yaml
       POI_SERVICE_URL: http://miniflare-poi:8787
       POI_SERVICE_TOKEN: local-dev-token
       IMAGE_SERVICE_URL: http://miniflare-image:8788
       IMAGE_SERVICE_TOKEN: local-dev-token
       CACHE_ENABLED: "true"
+    volumes:
+      - ./web/config:/app/config:ro
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
